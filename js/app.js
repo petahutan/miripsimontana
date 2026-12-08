@@ -613,9 +613,18 @@ window.addEventListener('appinstalled', () => { tundaPasang = null; $('#pasang')
 document.addEventListener('DOMContentLoaded', () => { if (window.matchMedia('(display-mode: standalone)').matches) $('#pasang').style.display = 'none'; });
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Service worker gagal:', e)));
 
-/* ---------- Analisis area (Shapefile / GeoJSON dibaca di browser, tidak diunggah ke server) ---------- */
+/* ---------- Analisis area (berkas dibaca di browser; hanya poligon yang dianalisis) ---------- */
 const ANALISIS_MAKS_BYTE = 5 * 1024 * 1024, ANALISIS_MAKS_POLIGON = 200;
 let grpAnalisis = null, shpLib = null;
+// Sumber data: batas kabupaten/kota dan statistik per kelas penutupan lahan (layanan ArcGIS). Dapat diganti lewat KONFIGURASI_APP.ANALISIS.
+const ANALISIS_CFG = Object.assign({
+  batas: 'https://simontana.kehutanan.go.id/arcgis/rest/services/simontana/Batas_Kabupaten/MapServer/0',
+  statistik: null   // opsional: async (kab) => ({ seri: { <idKelas>: { <tahun>: <ha> } } })
+}, (KONFIGURASI_APP && KONFIGURASI_APP.ANALISIS) || {});
+const KELAS = KONFIGURASI_LAYER[0].kelas;
+const WARNA_GRAFIK = { lt: '#f3bcd3', sw: '#cbbcf0' };   // kelas berlatar putih diberi warna agar terlihat di grafik
+const warnaGraf = k => WARNA_GRAFIK[k.id] || k.warna;
+const ANA = { id: 0, tab: 'rek', tahun: null, selRek: new Set(), selSer: new Set(), tb: {}, kab: null, data: null, err: '' };
 
 function muatShp() {   // pustaka shapefile dimuat saat dibutuhkan agar halaman awal tetap cepat
   if (window.shp) return Promise.resolve(window.shp);
@@ -634,8 +643,184 @@ function muatShp() {   // pustaka shapefile dimuat saat dibutuhkan agar halaman 
 const keFC = d => d.type === 'FeatureCollection' ? d : d.type === 'Feature' ? { type: 'FeatureCollection', features: [d] } : { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: d }] };
 const aTampil = h => { $('#aBody').innerHTML = h; };
 const aErr = t => { const e = $('#aErr'); if (e) e.textContent = t || ''; };
+const aPanel = buka => { $('#panelAnalisis').classList.toggle('show', buka); $('#btnAnalisis').classList.toggle('aktif', buka); };
+
+/* ----- format angka sesuai contoh ----- */
+const fmtJt = v => v >= 1e6 ? nf(v / 1e6, 2) + ' jt ha' : nf(v, 0) + ' ha';
+const fmtPct = (v, d) => (v.toFixed(d).replace(/\.?0+$/, '') || '0') + '%';
+const fmtTick = v => v === 0 ? '0 ha' : v >= 1e6 ? nf(v / 1e6, 2) + ' jt ha' : nf(v, 0) + ' ha';
+function ticks(maks, bagi) {
+  const kasar = (maks || 1) / bagi, mag = Math.pow(10, Math.floor(Math.log10(kasar))), f = kasar / mag;
+  const langkah = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag, t = [];
+  for (let v = 0; v < maks + langkah * 0.999; v += langkah) t.push(Math.round(v * 1e6) / 1e6);
+  return t;
+}
+
+/* ----- ArcGIS REST: batas kabupaten/kota dan statistik ----- */
+const _fcache = {};
+async function esriPost(url, params) {
+  let r;
+  try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(Object.assign({ f: 'json' }, params)).toString() }); }
+  catch (e) { throw new Error('Tidak dapat menghubungi server peta (jaringan atau izin CORS).'); }
+  const j = await r.json();
+  if (j.error) throw new Error('Server peta: ' + (j.error.message || 'galat tak dikenal') + '.');
+  return j;
+}
+const esriFields = async url => (_fcache[url] || (_fcache[url] = esriPost(url, {}).then(j => j.fields || [])));
+const cari = (daftar, re) => daftar.find(n => re.test(n));
+const RE_KODE = /^(kode_?kab\w*|kd_?kab\w*|kab_?kode|kab_?kd|kode_?kk|kdkab|id_?kab\w*|kode_?kota|kode_?bps|wadmkk_?kode)$/i;
+
+function cincinEsri(items) {   // Esri: cincin luar searah jarum jam, lubang berlawanan
+  const arah = r => { let s = 0; for (let i = 0; i < r.length; i++) { const j = (i + 1) % r.length; s += r[i][0] * r[j][1] - r[j][0] * r[i][1]; } return s / 2; };
+  const out = [];
+  items.forEach(it => it.p.forEach((r, i) => { const a = arah(r); out.push(((i === 0) ? a > 0 : a < 0) ? r.slice().reverse() : r); }));
+  return out.map(r => r.map(c => [c[0], c[1]]));
+}
+
+async function cariKabupaten(items) {
+  const url = ANALISIS_CFG.batas, nm = (await esriFields(url)).map(f => f.name);
+  const fKode = cari(nm, RE_KODE) || cari(nm, /^(kode|kd)$/i);
+  const fProv = cari(nm, /^(provinsi|prov|nama_?prov\w*|nm_?prov\w*|wadmpr)$/i) || cari(nm.filter(n => !/kode|kd|id/i.test(n)), /prov/i);
+  const fNama = cari(nm, /^(kabupaten|kab_?kota|kabkota|nama_?kab\w*|nm_?kab\w*|wadmkk|nama_?kabupaten)$/i) ||
+    cari(nm.filter(n => n !== fKode && n !== fProv && !/kode|kd|id|prov|shape|objectid/i.test(n)), /kab|kota|nama/i);
+  if (!fKode || !fNama) throw new Error('Field kabupaten/kota pada layer batas tidak dikenali. Field yang tersedia: ' + nm.join(', ') + '.');
+  const j = await esriPost(url + '/query', {
+    where: '1=1', geometry: JSON.stringify({ rings: cincinEsri(items), spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryPolygon',
+    inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'false'
+  });
+  const dilihat = {}, baris = [];
+  (j.features || []).forEach(ft => {
+    const a = ft.attributes || {}, kode = a[fKode];
+    if (kode == null || dilihat[kode]) return; dilihat[kode] = 1;
+    baris.push({ nama: a[fNama], provinsi: fProv ? a[fProv] : '-', kode: kode });
+  });
+  return { baris: baris, kode: baris.map(b => b.kode) };
+}
+
+async function ambilStatistik(kab) {
+  const kelas = KELAS.filter(k => k.url), layer = k => k.url.replace(/\/export$/, '/0');
+  const f = await esriFields(layer(kelas[0])), nm = f.map(x => x.name);
+  const fTahun = cari(nm, /^(tahun|year|thn)$/i), fKode = cari(nm, RE_KODE), fTut = cari(nm, /^tutupan_id$/i);
+  const fLuas = cari(nm, /^(luas_?ha|luasha|luas_?hektar|hektar|hectares?)$/i) || cari(nm, /^luas$/i);
+  if (!fTahun || !fLuas || !fKode) throw new Error('Statistik per kabupaten tidak ditemukan pada layer penutupan lahan. Field yang tersedia: ' + nm.join(', ') + '.');
+  const tipe = (f.find(x => x.name === fKode) || {}).type || '';
+  const nilai = kab.kode.map(v => /String/.test(tipe) ? "'" + String(v).replace(/'/g, "''") + "'" : Number(v)).join(',');
+  const seri = {};
+  await Promise.all(kelas.map(async k => {
+    const kode = (k.url.match(/pl_(\d+)/) || [])[1];
+    const j = await esriPost(layer(k) + '/query', {
+      where: fKode + ' IN (' + nilai + ')' + (fTut && kode ? ' AND ' + fTut + ' = ' + kode : ''),
+      outStatistics: JSON.stringify([{ statisticType: 'sum', onStatisticField: fLuas, outStatisticFieldName: 'ha' }]),
+      groupByFieldsForStatistics: fTahun, returnGeometry: 'false'
+    });
+    seri[k.id] = {};
+    (j.features || []).forEach(ft => { const a = ft.attributes || {}, ha = Number(a.ha); if (a[fTahun] != null && isFinite(ha)) seri[k.id][a[fTahun]] = (seri[k.id][a[fTahun]] || 0) + ha; });
+  }));
+  return { seri: seri };
+}
+
+function normalisasi(d) {
+  const th = {};
+  KELAS.forEach(k => Object.keys(d.seri[k.id] || {}).forEach(t => { if (d.seri[k.id][t] > 0) th[t] = 1; }));
+  const tahun = Object.keys(th).map(Number).sort((a, b) => a - b);
+  if (!tahun.length) throw new Error('Tidak ada data penutupan lahan untuk kabupaten/kota tersebut.');
+  return { tahun: tahun, seri: d.seri };
+}
+
+/* ----- grafik SVG ----- */
+function grafikBatang(rows) {
+  const W = 456, L = 150, R = 16, T = 8, B = 28, H = 28, n = rows.length, plotH = n * H;
+  const tk = ticks(Math.max.apply(null, rows.map(r => r.ha)), 6), maks = tk[tk.length - 1], px = v => L + (W - L - R) * v / maks;
+  let s = '<svg class="agraf" viewBox="0 0 ' + W + ' ' + (T + plotH + B) + '" width="' + W + '" height="' + (T + plotH + B) + '" role="img">';
+  tk.forEach(v => { s += '<line x1="' + px(v) + '" x2="' + px(v) + '" y1="' + T + '" y2="' + (T + plotH) + '" stroke="#e3e8e5"/><text x="' + px(v) + '" y="' + (T + plotH + 14) + '" font-size="9" text-anchor="middle" fill="#5f6f66">' + fmtTick(v) + '</text>'; });
+  rows.forEach((r, i) => {
+    const y = T + i * H;
+    s += '<text x="' + (L - 6) + '" y="' + (y + H / 2 + 3) + '" font-size="10" text-anchor="end" fill="#1d2a23">' + esc(r.label) + '</text>' +
+         '<rect x="' + L + '" y="' + (y + 6) + '" width="' + Math.max(1, px(r.ha) - L) + '" height="' + (H - 12) + '" fill="' + r.warna + '"><title>' + esc(r.label) + ': ' + nf(r.ha, 2) + ' ha</title></rect>';
+  });
+  return s + '<line x1="' + L + '" x2="' + L + '" y1="' + T + '" y2="' + (T + plotH) + '" stroke="#9aa59f"/></svg>';
+}
+
+function grafikSerial(tahun, kelas, seri) {
+  const W = 456, H = 300, ML = 48, MT = 10, MB = 54, LX = 304, pw = LX - ML - 8, ph = H - MT - MB, n = tahun.length;
+  const adaData = kelas.filter(k => tahun.some(t => (seri[k.id] || {})[t] > 0));
+  const total = t => adaData.reduce((a, k) => a + ((seri[k.id] || {})[t] || 0), 0) / 1000;   // ribu hektar
+  const tk = ticks(Math.max.apply(null, tahun.map(total).concat([1])), 5), maks = tk[tk.length - 1], py = v => MT + ph - ph * v / maks;
+  let s = '<svg class="agraf" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img">';
+  tk.forEach(v => { s += '<line x1="' + ML + '" x2="' + (ML + pw) + '" y1="' + py(v) + '" y2="' + py(v) + '" stroke="#e3e8e5"/><text x="' + (ML - 5) + '" y="' + (py(v) + 3) + '" font-size="9" text-anchor="end" fill="#5f6f66">' + nf(v, 0) + '</text>'; });
+  s += '<text transform="translate(11 ' + (MT + ph / 2) + ') rotate(-90)" font-size="10" text-anchor="middle" fill="#1d2a23">Luas (ribu hektar)</text>';
+  const bw = pw / n;
+  tahun.forEach((t, i) => {
+    let akum = 0; const x = ML + i * bw;
+    adaData.forEach(k => {
+      const v = ((seri[k.id] || {})[t] || 0) / 1000; if (!v) return;
+      s += '<rect x="' + (x + bw * 0.1) + '" y="' + py(akum + v) + '" width="' + (bw * 0.8) + '" height="' + Math.max(0.5, py(akum) - py(akum + v)) + '" fill="' + warnaGraf(k) + '"><title>' + t + ' \u00b7 ' + esc(k.label) + ': ' + nf(v * 1000, 2) + ' ha</title></rect>'; akum += v;
+    });
+    const lx = x + bw / 2, ly = MT + ph + 8;
+    s += '<text transform="translate(' + (lx + 3) + ' ' + ly + ') rotate(-45)" font-size="9" text-anchor="end" fill="#5f6f66">' + t + '</text>';
+  });
+  s += '<text x="' + (ML + pw / 2) + '" y="' + (H - 4) + '" font-size="10" text-anchor="middle" fill="#1d2a23">tahun</text>';
+  adaData.forEach((k, i) => { const y = MT + 8 + i * 15; s += '<rect x="' + LX + '" y="' + (y - 8) + '" width="10" height="10" fill="' + warnaGraf(k) + '" stroke="#0003" stroke-width=".5"/><text x="' + (LX + 15) + '" y="' + y + '" font-size="9" fill="#1d2a23">' + esc(k.label) + '</text>'; });
+  return s + '</svg>';
+}
+
+/* ----- tampilan panel ----- */
+const ringkasKelas = sel => 'Kelas penutupan lahan: ' + sel.size + ' dari ' + KELAS.length + ' kelas';
+const selAktif = () => ANA.tab === 'rek' ? ANA.selRek : ANA.selSer;
+const swatch = k => '<span class="sw" style="background:' + warnaGraf(k) + '"></span>';
+
+function tabelKab() {
+  if (!ANA.kab || !ANA.kab.length) return '';
+  return '<div class="ah3">Kabupaten/kota yang beririsan (' + ANA.kab.length + ')</div><div class="atab"><table><tr><th>Kabupaten/Kota</th><th>Provinsi</th><th>Kode</th></tr>' +
+    ANA.kab.map(r => '<tr><td>' + esc(r.nama) + '</td><td>' + esc(r.provinsi) + '</td><td>' + esc(r.kode) + '</td></tr>').join('') + '</table></div>';
+}
+
+function renderAnalisis() {
+  $('#panelAnalisis').classList.add('lebar');
+  let h = '<div class="afile"><div><div class="afn">' + esc(ANA.nama) + '</div><div class="afs">' + ANA.n + ' poligon \u00b7 ' + ANA.titik + ' titik</div></div><button class="apil" id="aHapus" type="button">Hapus</button></div>';
+  if (!ANA.kab && !ANA.err) h += '<div class="aproses"><i class="spin"></i>Mencari kabupaten/kota yang beririsan\u2026</div>';
+  h += tabelKab();
+  if (ANA.err) h += '<div class="anote aerr">' + esc(ANA.err) + '</div>';
+  else if (ANA.kab && !ANA.data) h += '<div class="aproses"><i class="spin"></i>Menghitung statistik penutupan lahan\u2026</div>';
+  if (ANA.data) h += '<div class="anote">Grafik di bawah mencakup seluruh wilayah kabupaten/kota di atas, bukan hanya bagian yang terkena poligon Anda.</div>' +
+    '<div class="atabs"><button type="button" data-tab="rek" class="' + (ANA.tab === 'rek' ? 'on' : '') + '">Rekalkulasi</button><button type="button" data-tab="ser" class="' + (ANA.tab === 'ser' ? 'on' : '') + '">Serial</button></div><div id="aIsi"></div>';
+  aTampil(h);
+  if (ANA.data) aIsi();
+}
+
+function aIsi() {
+  const el = $('#aIsi'); if (!el) return;
+  const sel = selAktif();
+  let h = '';
+  if (ANA.tab === 'rek') h += '<label class="alabel" for="aTahun">Tahun</label><select id="aTahun" class="asel">' + ANA.data.tahun.slice().reverse().map(t => '<option' + (String(t) === String(ANA.tahun) ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
+  h += '<details class="adet"><summary id="aKelasSum">' + ringkasKelas(sel) + '</summary><div class="akelas">' +
+    KELAS.map(k => '<label class="ck"><input type="checkbox" data-k="' + k.id + '"' + (sel.has(k.id) ? ' checked' : '') + '>' + swatch(k) + esc(k.label) + '</label>').join('') +
+    '<div class="abtns"><button class="apil" data-pilih="all" type="button">Pilih semua</button><button class="apil" data-pilih="none" type="button">Kosongkan</button></div></div></details><div id="aHasil"></div>';
+  el.innerHTML = h; aHasil();
+}
+
+function aHasil() {
+  const el = $('#aHasil'); if (!el) return;
+  const d = ANA.data, sel = selAktif(); let h = '';
+  if (ANA.tab === 'rek') {
+    const nilai = k => (d.seri[k.id] || {})[ANA.tahun] || 0;
+    const total = KELAS.reduce((a, k) => a + nilai(k), 0), terpilih = KELAS.filter(k => sel.has(k.id)).reduce((a, k) => a + nilai(k), 0);
+    const rows = KELAS.filter(k => sel.has(k.id) && nilai(k) > 0).map(k => ({ label: k.label, warna: warnaGraf(k), ha: nilai(k) })).sort((a, b) => b.ha - a.ha);
+    h += '<div class="akpi"><div><span>Total luas wilayah</span><b>' + fmtJt(total) + '</b></div><div><span>Luas kelas terpilih</span><b>' + fmtJt(terpilih) + '</b></div><div><span>Porsi kelas terpilih</span><b>' + fmtPct(total ? terpilih / total * 100 : 0, 1) + '</b></div></div>';
+    h += rows.length ? grafikBatang(rows) : '<div class="aproses">Tidak ada data untuk kelas dan tahun yang dipilih.</div>';
+    h += '<details class="adet" data-tb="rek"' + (ANA.tb.rek ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th><th class="kn">Luas</th><th class="kn">% wilayah</th></tr>' +
+      rows.map(r => '<tr><td><span class="sw" style="background:' + r.warna + '"></span>' + esc(r.label) + '</td><td class="kn">' + nf(r.ha, 2) + ' ha</td><td class="kn">' + fmtPct(total ? r.ha / total * 100 : 0, 2) + '</td></tr>').join('') + '</table></div></details>';
+  } else {
+    const kl = KELAS.filter(k => sel.has(k.id) && d.tahun.some(t => (d.seri[k.id] || {})[t] > 0));
+    h += kl.length ? grafikSerial(d.tahun, kl, d.seri) : '<div class="aproses">Pilih minimal satu kelas yang memiliki data.</div>';
+    h += '<details class="adet" data-tb="ser"' + (ANA.tb.ser ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th>' + d.tahun.map(t => '<th class="kn">' + t + '</th>').join('') + '</tr>' +
+      kl.map(k => '<tr><td>' + swatch(k) + esc(k.label) + '</td>' + d.tahun.map(t => '<td class="kn">' + nf((d.seri[k.id] || {})[t] || 0, 2) + '</td>').join('') + '</tr>').join('') + '</table></div></details>';
+  }
+  el.innerHTML = h;
+}
 
 function aAwal() {
+  $('#panelAnalisis').classList.remove('lebar');
   aTampil('<div class="adrop" id="aDrop" tabindex="0"><b>Pilih atau tarik berkas ke sini</b>' +
     '<p>Shapefile (.zip berisi .shp, .shx, .dbf, .prj) atau GeoJSON \u00b7 maks. 5 MB \u00b7 maks. 200 poligon</p>' +
     '<small>Berkas tidak diunggah ke server; dibaca di browser Anda. Hanya poligon yang dianalisis.</small></div><div id="aErr" class="merr"></div>');
@@ -645,6 +830,19 @@ function aAwal() {
   z.ondragover = e => { e.preventDefault(); z.classList.add('drag'); };
   z.ondragleave = () => z.classList.remove('drag');
   z.ondrop = e => { e.preventDefault(); e.stopPropagation(); z.classList.remove('drag'); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) analisisBerkas(f); };
+}
+
+function aHapusSemua() { ANA.id++; if (grpAnalisis) grpAnalisis.clearLayers(); aAwal(); }
+
+async function jalankanAnalisis(items) {
+  const id = ++ANA.id;   // hasil lama dibatalkan bila berkas lain dimuat atau dihapus
+  try {
+    const kab = await cariKabupaten(items); if (id !== ANA.id) return;
+    ANA.kab = kab.baris; renderAnalisis();
+    if (!kab.baris.length) { ANA.err = 'Poligon tidak beririsan dengan batas kabupaten/kota mana pun.'; renderAnalisis(); return; }
+    const data = normalisasi(await (ANALISIS_CFG.statistik ? ANALISIS_CFG.statistik(kab) : ambilStatistik(kab))); if (id !== ANA.id) return;
+    ANA.data = data; ANA.tahun = data.tahun[data.tahun.length - 1]; renderAnalisis();
+  } catch (e) { if (id === ANA.id) { ANA.err = e.message || 'Analisis gagal.'; renderAnalisis(); } }
 }
 
 async function analisisBerkas(f) {
@@ -670,35 +868,46 @@ async function analisisBerkas(f) {
     if (!items.slice(0, 50).every(it => koordValid(it.p))) throw new Error('Koordinat bukan WGS84 (derajat). Untuk Shapefile sertakan berkas .prj di dalam .zip.');
     if (!grpAnalisis) grpAnalisis = L.featureGroup().addTo(map);
     grpAnalisis.clearLayers();
-    let total = 0, rows = '';
-    items.forEach((it, i) => {
-      const luas = ringArea(it.p[0]) - it.p.slice(1).reduce((a, h) => a + ringArea(h), 0); total += luas;
-      rows += '<tr><td>' + (i + 1) + '</td><td>' + nf(luas / 10000) + '</td><td>' + panjangTxt(ringLen(it.p[0], false)) + '</td></tr>';
+    items.forEach(it => {
       const ly = L.polygon(it.p.map(r => r.map(c => [c[1], c[0]])), { color: '#3388ff', weight: 3, fillColor: '#3388ff', fillOpacity: 0.2 });
       try { ly.bindPopup(popupHTML({ type: 'Feature', properties: it.props, geometry: { type: 'Polygon', coordinates: it.p } }), { maxWidth: 300, maxHeight: 280 }); } catch (e) { console.error('Popup gagal:', e); }
       grpAnalisis.addLayer(ly);
     });
     map.fitBounds(grpAnalisis.getBounds(), { padding: [30, 30] });
-    aTampil('<div class="anama">' + esc(nama) + '</div><div class="aring">' + items.length + ' poligon dianalisis' + (abaikan ? ' \u00b7 ' + abaikan + ' fitur bukan poligon diabaikan' : '') + '</div>' +
-      '<div class="ubox"><table class="ut"><tr><th>No</th><th>Luas (ha)</th><th>Keliling</th></tr>' + rows +
-      '<tr><td><b>Total</b></td><td><b>' + nf(total / 10000) + '</b></td><td></td></tr></table></div>' +
-      '<div class="abtns"><button class="abtn" id="aLagi" type="button">Pilih berkas lain</button><button class="abtn" id="aHapus" type="button">Hapus dari peta</button></div>');
-    $('#aLagi').onclick = aAwal;
-    $('#aHapus').onclick = () => { grpAnalisis.clearLayers(); aAwal(); };
+    Object.assign(ANA, { nama: nama, n: items.length, titik: items.reduce((a, it) => a + it.p.reduce((b, r) => b + r.length, 0), 0), abaikan: abaikan,
+      tab: 'rek', tahun: null, kab: null, data: null, err: '', tb: {},
+      selRek: new Set(KELAS.filter(k => k.grup === 'HUTAN').map(k => k.id)), selSer: new Set(KELAS.map(k => k.id)) });
+    renderAnalisis();
+    jalankanAnalisis(items);   // berjalan di latar belakang; tampilan diperbarui setelah data tiba
   } catch (e) { aAwal(); aErr(e.message || 'Gagal membaca berkas.'); }
 }
 
 function initAnalisis() {
-  const p = $('#panelAnalisis');
+  const p = $('#panelAnalisis'), body = $('#aBody');
   $('#btnAnalisis').addEventListener('click', e => {
     e.stopPropagation();
     if (!hak().analisis) { toast('Peran Anda tidak memiliki akses fitur ini.'); return; }
-    p.classList.toggle('show');
+    aPanel(!p.classList.contains('show'));
   });
-  $('#aTutup').addEventListener('click', () => p.classList.remove('show'));
+  $('#aTutup').addEventListener('click', () => aPanel(false));
   $('#fileAnalisis').addEventListener('change', e => { const f = e.target.files[0]; if (f) analisisBerkas(f); e.target.value = ''; });
   ['dragover', 'drop'].forEach(ev => p.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); }));   // jangan diteruskan ke unggah GeoJSON umum
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') p.classList.remove('show'); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') aPanel(false); });
+  body.addEventListener('click', e => {
+    const tab = e.target.closest('[data-tab]'), pil = e.target.closest('[data-pilih]');
+    if (e.target.closest('#aHapus')) aHapusSemua();
+    else if (tab) { ANA.tab = tab.dataset.tab; document.querySelectorAll('.atabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ANA.tab)); aIsi(); }
+    else if (pil) {
+      const sel = selAktif(); if (pil.dataset.pilih === 'all') KELAS.forEach(k => sel.add(k.id)); else sel.clear();
+      document.querySelectorAll('.akelas input[data-k]').forEach(i => { i.checked = sel.has(i.dataset.k); });
+      $('#aKelasSum').textContent = ringkasKelas(sel); aHasil();
+    }
+  });
+  body.addEventListener('change', e => {
+    const c = e.target;
+    if (c.id === 'aTahun') { ANA.tahun = Number(c.value); aHasil(); }
+    else if (c.dataset && c.dataset.k) { const sel = selAktif(); c.checked ? sel.add(c.dataset.k) : sel.delete(c.dataset.k); $('#aKelasSum').textContent = ringkasKelas(sel); aHasil(); }
+  });
+  body.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.tb) ANA.tb[d.dataset.tb] = d.open; }, true);
   aAwal();
 }
-
