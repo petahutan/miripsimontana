@@ -46,6 +46,8 @@
       <div id="bar"></div>
       <div id="chip"></div>
       <button id="collapse" title="Sembunyikan panel">&#8249;</button>
+      <button id="btnAnalisis" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16l9 5 9-5"/></svg>Analisis area</button>
+      <div id="panelAnalisis" class="apanel"><div class="ahead"><span>Analisis area</span><button id="aTutup" type="button" aria-label="Tutup">&times;</button></div><div id="aBody"></div></div>
       <div class="bm" id="bm"></div>
       <div id="legend"></div>
       <div id="toast"></div>
@@ -69,6 +71,7 @@
     </div>
   </div>
 
+  <input type="file" id="fileAnalisis" accept=".zip,.geojson,.json,application/zip,application/geo+json,application/json" tabindex="-1" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0">
   <input type="file" id="fileGeo" accept=".geojson,.json,application/geo+json,application/json" tabindex="-1" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0">
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>

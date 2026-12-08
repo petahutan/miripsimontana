@@ -1,4 +1,6 @@
-/* app.js - logika frontend Mirip Simontana (GitHub Pages + GAS REST API) */
+/* app.js - logika frontend Mirip Simontana (Vercel + GAS REST API) */
+
+const NAMA_PERUSAHAAN = (KONFIGURASI_APP && KONFIGURASI_APP.NAMA_PERUSAHAAN) || 'PT TRANSTRA PERMADA';
 
 /* =====================================================================
    UTILITAS
@@ -67,7 +69,7 @@ const ArcGISExport = L.GridLayer.extend({
    ===================================================================== */
 const S = {};
 KONFIGURASI_LAYER.forEach(m => {
-  S[m.id] = { aktif: !!m.aktif, tahun: (m.tahun || [])[0], prov: 'Semua Provinsi', opas: m.opasitas ?? 0.8, item: {}, kelas: {}, layers: {} };
+  S[m.id] = { aktif: !!m.aktif, buka: !!m.aktif, tahun: (m.tahun || [])[0], prov: 'Semua Provinsi', opas: m.opasitas ?? 0.8, item: {}, kelas: {}, layers: {} };
   (m.item || []).forEach(i => S[m.id].item[i.id] = !!i.aktif);
   (m.kelas || []).forEach(k => S[m.id].kelas[k.id] = !!k.aktif);
 });
@@ -115,13 +117,14 @@ function swStyle(k) {
 function renderSidebar() {
   let h = '<div class="sb-title"><span>Peta</span><span class="sbload" id="sbLoad"></span></div>';
   KONFIGURASI_LAYER.forEach(m => {
-    h += '<div class="menu' + (S[m.id].aktif ? ' on' : '') + '" id="mn-' + m.id + '"><div class="row" data-tg="' + m.id + '">' + ikonHTML(m.ikon) +
+    h += '<div class="menu' + (S[m.id].aktif ? ' on' : '') + (S[m.id].buka ? ' open' : '') + '" id="mn-' + m.id + '"><div class="row" data-tg="' + m.id + '">' + ikonHTML(m.ikon) +
          '<span class="lbl">' + m.judul + '</span><span class="tg"></span></div><div class="panel">' + panelHTML(m) + '</div></div>';
   });
   h += '<div class="menu"><div class="row dis">' + ikonHTML('landsat') + '<span class="lbl">Landsat</span><span class="pill">segera</span></div></div>';
   const sub = '<div class="gh">Pengelolaan Kata Sandi</div><a class="sub" data-sub="ganti">Ganti Kata Sandi</a>' +
     (SESI.peran === 'Administrator' ? '<a class="sub" data-sub="kelola">Kelola Pengguna &amp; Reset Sandi</a>' : '') +
-    (KONFIGURASI_APP.PANDUAN_URL ? '<a class="sub" data-sub="buku">Buku Panduan</a>' : '');
+    (KONFIGURASI_APP.PANDUAN_URL ? '<a class="sub" data-sub="buku">Buku Panduan</a>' : '') +
+    '<div class="gh">Akun</div><a class="sub" data-sub="keluar">Keluar</a>';
   h += '<div class="menu" id="mn-panduan"><div class="row" id="panduan">' + ikonHTML('info') + '<span class="lbl">Panduan</span><span class="arr">&rarr;</span></div><div class="panel subs">' + sub + '</div></div>';
   $('#sidebar').innerHTML = h;
 }
@@ -200,13 +203,22 @@ function onClickSb(e) {
     sync(id); return;
   }
   const r = e.target.closest('[data-tg]');
-  if (r) { const id = r.dataset.tg; S[id].aktif = !S[id].aktif; $('#mn-' + id).classList.toggle('on', S[id].aktif); sync(id); return; }
-  if (e.target.closest('#panduan')) { $('#mn-panduan').classList.toggle('on'); return; }
+  if (r) {
+    const id = r.dataset.tg;
+    if (e.target.closest('.tg')) {   // klik toggle: nyalakan / matikan layer
+      S[id].aktif = !S[id].aktif; $('#mn-' + id).classList.toggle('on', S[id].aktif); sync(id);
+    } else {                          // klik nama menu: tampilkan / sembunyikan dropdown (toggle menyala atau mati)
+      S[id].buka = !S[id].buka; $('#mn-' + id).classList.toggle('open', S[id].buka);
+    }
+    return;
+  }
+  if (e.target.closest('#panduan')) { $('#mn-panduan').classList.toggle('open'); return; }
   const sb = e.target.closest('[data-sub]');
   if (sb) {
     const k = sb.dataset.sub;
     if (k === 'ganti') formGanti(false);
     else if (k === 'kelola' && SESI.peran === 'Administrator') formKelola();
+    else if (k === 'keluar') keluar();
     else if (k === 'buku') window.open(KONFIGURASI_APP.PANDUAN_URL, '_blank');
   }
 }
@@ -409,9 +421,9 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); tundaP
 
 /* ---------- Hak akses per peran (ubah di sini bila perlu) ---------- */
 const HAK_AKSES = {
-  Administrator: { sidebar: true,  nav: true,  info: true  },   // semuanya
-  Operator:      { sidebar: true,  nav: false, info: true  },   // sidebar kiri, menu Peta & Informasi (+6 fitur)
-  Review:        { sidebar: true,  nav: false, info: false }    // sidebar kiri + melihat peta
+  Administrator: { sidebar: true,  nav: true,  info: true,  analisis: true  },   // semuanya
+  Operator:      { sidebar: true,  nav: false, info: true,  analisis: true  },   // sidebar kiri, menu Peta & Informasi (+6 fitur)
+  Review:        { sidebar: true,  nav: false, info: false, analisis: false }    // sidebar kiri + melihat peta
 };
 let SESI = { token: '', nama: '', peran: '' };
 const hak = () => HAK_AKSES[SESI.peran] || {};
@@ -419,7 +431,7 @@ const tutupInfo = () => $('#ddInfo').classList.remove('open');
 
 function terapkanHak() {
   const h = hak(), b = document.body.classList;
-  b.toggle('k-sidebar', !h.sidebar); b.toggle('k-nav', !h.nav); b.toggle('k-info', !h.info);
+  b.toggle('k-sidebar', !h.sidebar); b.toggle('k-nav', !h.nav); b.toggle('k-info', !h.info); b.toggle('k-analisis', !h.analisis);
 }
 
 function initHeader() {
@@ -430,7 +442,7 @@ function initHeader() {
   $('.brand').addEventListener('click', e => e.preventDefault());
   $('#btnInfo').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (hak().info) $('#ddInfo').classList.toggle('open'); });
   document.addEventListener('click', tutupInfo);
-  $('#btnMasuk').addEventListener('click', e => { e.preventDefault(); if (SESI.token) keluar(); });
+  $('#btnMasuk').addEventListener('click', e => e.preventDefault());
   $('#lang').addEventListener('click', e => {
     const b = e.target.closest('b'); if (!b) return;
     document.querySelectorAll('#lang b').forEach(x => x.classList.remove('on')); b.classList.add('on'); document.documentElement.lang = b.dataset.l;
@@ -551,9 +563,9 @@ function idPerangkat() {
 let sudahMulai = false;
 function mulai(s) {
   SESI = s; document.body.classList.add('p-' + s.peran);
-  $('#login').style.display = 'none'; $('#btnMasuk').textContent = 'Keluar';
+  $('#login').style.display = 'none'; $('#btnMasuk').textContent = NAMA_PERUSAHAAN;
   if (sudahMulai) return; sudahMulai = true;
-  renderSidebar(); initMap();
+  renderSidebar(); initMap(); initAnalisis();
   const sb = $('#sidebar'); sb.addEventListener('click', onClickSb); sb.addEventListener('change', onCtl); sb.addEventListener('input', onCtl);
   KONFIGURASI_LAYER.forEach(m => { if (S[m.id].aktif) sync(m.id); }); renderLegend(); terapkanHak();
   if (s.wajib) formGanti(true);   // kata sandi sekali pakai: wajib diganti
@@ -600,4 +612,93 @@ siapIkon.then(() => { if (sudahMulai) renderSidebar(); });   // ikon asli mengga
 window.addEventListener('appinstalled', () => { tundaPasang = null; $('#pasang').style.display = 'none'; toast('Aplikasi berhasil dipasang.'); });
 document.addEventListener('DOMContentLoaded', () => { if (window.matchMedia('(display-mode: standalone)').matches) $('#pasang').style.display = 'none'; });
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Service worker gagal:', e)));
+
+/* ---------- Analisis area (Shapefile / GeoJSON dibaca di browser, tidak diunggah ke server) ---------- */
+const ANALISIS_MAKS_BYTE = 5 * 1024 * 1024, ANALISIS_MAKS_POLIGON = 200;
+let grpAnalisis = null, shpLib = null;
+
+function muatShp() {   // pustaka shapefile dimuat saat dibutuhkan agar halaman awal tetap cepat
+  if (window.shp) return Promise.resolve(window.shp);
+  if (shpLib) return shpLib;
+  const sumber = ['https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.min.js', 'https://unpkg.com/shpjs@4.0.4/dist/shp.min.js'];
+  const muat = i => new Promise((ok, gagal) => {
+    if (i >= sumber.length) return gagal(new Error('Pustaka Shapefile gagal dimuat. Periksa koneksi internet.'));
+    const s = document.createElement('script'); s.src = sumber[i];
+    s.onload = () => window.shp ? ok(window.shp) : muat(i + 1).then(ok, gagal);
+    s.onerror = () => muat(i + 1).then(ok, gagal);
+    document.head.appendChild(s);
+  });
+  return (shpLib = muat(0).catch(e => { shpLib = null; throw e; }));
+}
+
+const keFC = d => d.type === 'FeatureCollection' ? d : d.type === 'Feature' ? { type: 'FeatureCollection', features: [d] } : { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: d }] };
+const aTampil = h => { $('#aBody').innerHTML = h; };
+const aErr = t => { const e = $('#aErr'); if (e) e.textContent = t || ''; };
+
+function aAwal() {
+  aTampil('<div class="adrop" id="aDrop" tabindex="0"><b>Pilih atau tarik berkas ke sini</b>' +
+    '<p>Shapefile (.zip berisi .shp, .shx, .dbf, .prj) atau GeoJSON \u00b7 maks. 5 MB \u00b7 maks. 200 poligon</p>' +
+    '<small>Berkas tidak diunggah ke server; dibaca di browser Anda. Hanya poligon yang dianalisis.</small></div><div id="aErr" class="merr"></div>');
+  const z = $('#aDrop');
+  z.onclick = () => $('#fileAnalisis').click();
+  z.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#fileAnalisis').click(); } };
+  z.ondragover = e => { e.preventDefault(); z.classList.add('drag'); };
+  z.ondragleave = () => z.classList.remove('drag');
+  z.ondrop = e => { e.preventDefault(); e.stopPropagation(); z.classList.remove('drag'); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) analisisBerkas(f); };
+}
+
+async function analisisBerkas(f) {
+  aErr('');
+  const nama = f.name || 'berkas', ext = (nama.split('.').pop() || '').toLowerCase();
+  if (!['zip', 'geojson', 'json'].includes(ext)) return aErr('Format tidak didukung. Gunakan .zip (Shapefile) atau .geojson.');
+  if (f.size > ANALISIS_MAKS_BYTE) return aErr('Ukuran berkas ' + (f.size / 1048576).toFixed(1).replace('.', ',') + ' MB melebihi batas 5 MB.');
+  aTampil('<div class="aproses"><i class="spin"></i>Membaca ' + esc(nama) + '\u2026</div><div id="aErr" class="merr"></div>');
+  try {
+    let fc;
+    if (ext === 'zip') {
+      const g = await (await muatShp())(await f.arrayBuffer());
+      fc = Array.isArray(g) ? { type: 'FeatureCollection', features: g.flatMap(x => x.features) } : g;
+    } else fc = keFC(JSON.parse((await f.text()).replace(/^\uFEFF/, '')));
+    if (!fc || !Array.isArray(fc.features)) throw new Error('Bukan berkas Shapefile atau GeoJSON yang valid.');
+    const items = []; let abaikan = 0;
+    fc.features.forEach(ft => {
+      if (!ft || !ft.geometry) return;
+      simple(ft.geometry).forEach(x => { if (/Polygon/.test(x.type)) polys(x).forEach(p => items.push({ p: p, props: ft.properties || {} })); else abaikan++; });
+    });
+    if (!items.length) throw new Error('Tidak ada poligon di dalam berkas. Hanya poligon yang dianalisis.');
+    if (items.length > ANALISIS_MAKS_POLIGON) throw new Error('Berkas memuat ' + items.length + ' poligon; maksimal ' + ANALISIS_MAKS_POLIGON + '.');
+    if (!items.slice(0, 50).every(it => koordValid(it.p))) throw new Error('Koordinat bukan WGS84 (derajat). Untuk Shapefile sertakan berkas .prj di dalam .zip.');
+    if (!grpAnalisis) grpAnalisis = L.featureGroup().addTo(map);
+    grpAnalisis.clearLayers();
+    let total = 0, rows = '';
+    items.forEach((it, i) => {
+      const luas = ringArea(it.p[0]) - it.p.slice(1).reduce((a, h) => a + ringArea(h), 0); total += luas;
+      rows += '<tr><td>' + (i + 1) + '</td><td>' + nf(luas / 10000) + '</td><td>' + panjangTxt(ringLen(it.p[0], false)) + '</td></tr>';
+      const ly = L.polygon(it.p.map(r => r.map(c => [c[1], c[0]])), { color: '#3388ff', weight: 3, fillColor: '#3388ff', fillOpacity: 0.2 });
+      try { ly.bindPopup(popupHTML({ type: 'Feature', properties: it.props, geometry: { type: 'Polygon', coordinates: it.p } }), { maxWidth: 300, maxHeight: 280 }); } catch (e) { console.error('Popup gagal:', e); }
+      grpAnalisis.addLayer(ly);
+    });
+    map.fitBounds(grpAnalisis.getBounds(), { padding: [30, 30] });
+    aTampil('<div class="anama">' + esc(nama) + '</div><div class="aring">' + items.length + ' poligon dianalisis' + (abaikan ? ' \u00b7 ' + abaikan + ' fitur bukan poligon diabaikan' : '') + '</div>' +
+      '<div class="ubox"><table class="ut"><tr><th>No</th><th>Luas (ha)</th><th>Keliling</th></tr>' + rows +
+      '<tr><td><b>Total</b></td><td><b>' + nf(total / 10000) + '</b></td><td></td></tr></table></div>' +
+      '<div class="abtns"><button class="abtn" id="aLagi" type="button">Pilih berkas lain</button><button class="abtn" id="aHapus" type="button">Hapus dari peta</button></div>');
+    $('#aLagi').onclick = aAwal;
+    $('#aHapus').onclick = () => { grpAnalisis.clearLayers(); aAwal(); };
+  } catch (e) { aAwal(); aErr(e.message || 'Gagal membaca berkas.'); }
+}
+
+function initAnalisis() {
+  const p = $('#panelAnalisis');
+  $('#btnAnalisis').addEventListener('click', e => {
+    e.stopPropagation();
+    if (!hak().analisis) { toast('Peran Anda tidak memiliki akses fitur ini.'); return; }
+    p.classList.toggle('show');
+  });
+  $('#aTutup').addEventListener('click', () => p.classList.remove('show'));
+  $('#fileAnalisis').addEventListener('change', e => { const f = e.target.files[0]; if (f) analisisBerkas(f); e.target.value = ''; });
+  ['dragover', 'drop'].forEach(ev => p.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); }));   // jangan diteruskan ke unggah GeoJSON umum
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') p.classList.remove('show'); });
+  aAwal();
+}
 
