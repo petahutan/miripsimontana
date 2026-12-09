@@ -1,6 +1,7 @@
 :root{--forest:#1e4d36;--leaf:#3f9d5d;--mist:#eaf3ee;--ink:#1d2a23;--muted:#5f6f66;--line:#dde5e0;--font:"Fira Sans",system-ui,sans-serif}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;overflow:hidden;background:#fff;color:var(--ink);font:400 13px var(--font)}
+html,body{margin:0;background:#fff;color:var(--ink);font:400 13px var(--font)}
+body{overflow-x:hidden}
 
 /* ===== Header ===== */
 .topbar{height:48px;background:var(--forest);display:flex;align-items:center;justify-content:space-between;padding:0 14px 0 16px;color:#fff}
@@ -16,7 +17,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:#fff;color:var(--ink);
 .lang b.on{background:#fff;color:var(--ink)}
 
 /* ===== Layout ===== */
-.app{position:relative;display:flex;height:calc(100% - 48px)}
+.app{position:relative;display:flex;height:calc(100vh - 48px);min-height:480px}
 #sidebar{width:281px;flex:none;background:#fff;overflow-y:auto;overflow-x:hidden;border-right:1px solid var(--line)}
 #sidebar::-webkit-scrollbar{width:8px}
 #sidebar::-webkit-scrollbar-thumb{background:#8b8a88;border-radius:4px}
@@ -197,3 +198,14 @@ body.sb-off #sidebar{display:none}
 .agraf{display:block;max-width:none;margin-bottom:6px}
 .ut .kn{text-align:right}
 .ut td .sw{display:inline-block;margin-right:6px;vertical-align:-2px}
+
+/* ===== Footer (bagian bawah halaman: terlihat setelah halaman digulir) ===== */
+.foot{background:var(--forest);color:#fff;padding:30px 24px 18px}
+.foot-in{max-width:1180px;margin:0 auto}
+.foot h3{margin:0 0 14px;font-size:1rem;font-weight:700;letter-spacing:.02em}
+.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.stat-grid>div{padding:14px 16px;border-radius:10px;background:rgba(255,255,255,.1)}
+.stat-grid b{display:block;font-size:1.6rem;font-weight:700;line-height:1.2}
+.stat-grid span{display:block;margin-top:4px;font-size:.78rem;opacity:.85}
+.copy{margin-top:26px;padding-top:14px;border-top:1px solid rgba(255,255,255,.2);text-align:center;font-size:.82rem;opacity:.92}
+

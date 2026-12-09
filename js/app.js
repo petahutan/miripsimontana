@@ -228,13 +228,16 @@ function onClickSb(e) {
    ===================================================================== */
 function initMap() {
   map = L.map('map', { zoomControl: false, center: [-2.8, 118], zoom: 5, minZoom: 3, maxZoom: 18 });
+  // Urutan lapisan: basemap (150) < poligon Analisis area (180) < layer tematik/penutupan lahan (200)
+  map.createPane('basemap').style.zIndex = 150;
+  map.createPane('analisis').style.zIndex = 180;
   const bm = $('#bm');
   Object.keys(BASEMAP).forEach((n, i) => {
     const b = document.createElement('button'); b.textContent = n; if (!i) b.className = 'on'; bm.appendChild(b);
     b.onclick = () => {
       bm.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on');
       if (baseLayer) map.removeLayer(baseLayer);
-      baseLayer = L.tileLayer(BASEMAP[n].u, { attribution: BASEMAP[n].a, maxZoom: 18, subdomains: 'abc', zIndex: 1 }).addTo(map);
+      baseLayer = L.tileLayer(BASEMAP[n].u, { attribution: BASEMAP[n].a, maxZoom: 18, subdomains: 'abc', zIndex: 1, pane: 'basemap' }).addTo(map);
     };
   });
   bm.firstChild.onclick();
@@ -567,7 +570,7 @@ function mulai(s) {
   if (sudahMulai) return; sudahMulai = true;
   renderSidebar(); initMap(); initAnalisis();
   const sb = $('#sidebar'); sb.addEventListener('click', onClickSb); sb.addEventListener('change', onCtl); sb.addEventListener('input', onCtl);
-  KONFIGURASI_LAYER.forEach(m => { if (S[m.id].aktif) sync(m.id); }); renderLegend(); terapkanHak();
+  KONFIGURASI_LAYER.forEach(m => { if (S[m.id].aktif) sync(m.id); }); renderLegend(); terapkanHak(); muatStatistik();
   if (s.wajib) formGanti(true);   // kata sandi sekali pakai: wajib diganti
 }
 function keluar() { try { localStorage.removeItem('sim_sesi'); } catch (e) {} location.reload(); }
@@ -869,7 +872,7 @@ async function analisisBerkas(f) {
     if (!grpAnalisis) grpAnalisis = L.featureGroup().addTo(map);
     grpAnalisis.clearLayers();
     items.forEach(it => {
-      const ly = L.polygon(it.p.map(r => r.map(c => [c[1], c[0]])), { color: '#3388ff', weight: 3, fillColor: '#3388ff', fillOpacity: 0.2 });
+      const ly = L.polygon(it.p.map(r => r.map(c => [c[1], c[0]])), { pane: 'analisis', color: '#ff0000', weight: 2, fillColor: '#ff0000', fillOpacity: 0.25 });
       try { ly.bindPopup(popupHTML({ type: 'Feature', properties: it.props, geometry: { type: 'Polygon', coordinates: it.p } }), { maxWidth: 300, maxHeight: 280 }); } catch (e) { console.error('Popup gagal:', e); }
       grpAnalisis.addLayer(ly);
     });
@@ -911,3 +914,16 @@ function initAnalisis() {
   body.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.tb) ANA.tb[d.dataset.tb] = d.open; }, true);
   aAwal();
 }
+
+/* ---------- Statistik pengunjung (footer) ---------- */
+function tampilStat(s) {
+  if (!s) return;
+  [['#stHari', s.hariIni], ['#stKemarin', s.kemarin], ['#stBulan', s.bulanIni], ['#stTotal', s.total]].forEach(([q, v]) => { if (typeof v === 'number') $(q).textContent = nf(v, 0); });
+}
+function muatStatistik() {
+  try { tampilStat(JSON.parse(localStorage.getItem('sim_stat'))); } catch (e) {}   // tampil instan dari angka terakhir
+  api('catatKunjungan', [SESI.token], r => {
+    if (r && r.success) { tampilStat(r.data); try { localStorage.setItem('sim_stat', JSON.stringify(r.data)); } catch (e) {} }
+  });
+}
+
