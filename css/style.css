@@ -200,12 +200,13 @@ body.sb-off #sidebar{display:none}
 .ut td .sw{display:inline-block;margin-right:6px;vertical-align:-2px}
 
 /* ===== Footer (bagian bawah halaman: terlihat setelah halaman digulir) ===== */
-.foot{background:var(--forest);color:#fff;padding:30px 24px 18px}
-.foot-in{max-width:1180px;margin:0 auto}
-.foot h3{margin:0 0 14px;font-size:1rem;font-weight:700;letter-spacing:.02em}
-.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.stat-grid>div{padding:14px 16px;border-radius:10px;background:rgba(255,255,255,.1)}
-.stat-grid b{display:block;font-size:1.6rem;font-weight:700;line-height:1.2}
-.stat-grid span{display:block;margin-top:4px;font-size:.78rem;opacity:.85}
-.copy{margin-top:26px;padding-top:14px;border-top:1px solid rgba(255,255,255,.2);text-align:center;font-size:.82rem;opacity:.92}
+.foot{display:flex;flex-direction:column;min-height:306px;background:#12261c;color:#d8e4dc}
+.foot-in{display:flex;flex:1;flex-direction:column;width:100%;max-width:884px;margin:0 auto;padding-top:22px}
+.foot-cols{display:grid;grid-template-columns:302px 304px 278px}
+.foot .stat{grid-column:3}
+.foot h3{margin:0 0 4px;font-size:.9rem;font-weight:700;line-height:22px;color:#fff}
+.foot dl{margin:0}
+.foot dl>div{display:flex;justify-content:space-between;font-size:.9rem;line-height:22px}
+.foot dt,.foot dd{margin:0}
+.copy{margin-top:auto;padding:12px 0 14px;border-top:1px solid #2f4038;text-align:center;font-size:.72rem;font-weight:600}
 

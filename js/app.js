@@ -915,15 +915,15 @@ function initAnalisis() {
   aAwal();
 }
 
-/* ---------- Statistik pengunjung (footer) ---------- */
+/* ---------- Pengunjung (footer) ---------- */
+let denyutStat = null;
 function tampilStat(s) {
   if (!s) return;
-  [['#stHari', s.hariIni], ['#stKemarin', s.kemarin], ['#stBulan', s.bulanIni], ['#stTotal', s.total]].forEach(([q, v]) => { if (typeof v === 'number') $(q).textContent = nf(v, 0); });
+  [['#stOnline', s.online], ['#stHari', s.hariIni], ['#stTotal', s.total]].forEach(([q, v]) => { if (typeof v === 'number') $(q).textContent = String(v); });
 }
 function muatStatistik() {
   try { tampilStat(JSON.parse(localStorage.getItem('sim_stat'))); } catch (e) {}   // tampil instan dari angka terakhir
-  api('catatKunjungan', [SESI.token], r => {
-    if (r && r.success) { tampilStat(r.data); try { localStorage.setItem('sim_stat', JSON.stringify(r.data)); } catch (e) {} }
-  });
+  const simpan = r => { if (r && r.success) { tampilStat(r.data); try { localStorage.setItem('sim_stat', JSON.stringify(r.data)); } catch (e) {} } };
+  api('catatKunjungan', [SESI.token], simpan);
+  if (!denyutStat) denyutStat = setInterval(() => { if (document.visibilityState !== 'hidden' && SESI.token) api('statistikKunjungan', [SESI.token], simpan); }, 120000);   // penanda "online"
 }
-
