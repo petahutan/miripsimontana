@@ -671,7 +671,7 @@ async function esriPost(url, params) {
 }
 const esriFields = async url => (_fcache[url] || (_fcache[url] = esriPost(url, {}).then(j => j.fields || [])));
 const cari = (daftar, re) => daftar.find(n => re.test(n));
-const RE_KODE = /^(kode_?kab\w*|kd_?kab\w*|kab_?kode|kab_?kd|kode_?kk|kdkab|id_?kab\w*|kode_?kota|kode_?bps|wadmkk_?kode)$/i;
+const RE_KODE = /^(kdpkab|kode_?kab\w*|kd_?kab\w*|kab_?kode|kab_?kd|kode_?kk|kdkab|id_?kab\w*|kode_?kota|kode_?bps|wadmkk_?kode)$/i;
 
 function cincinEsri(items) {   // Esri: cincin luar searah jarum jam, lubang berlawanan
   const arah = r => { let s = 0; for (let i = 0; i < r.length; i++) { const j = (i + 1) % r.length; s += r[i][0] * r[j][1] - r[j][0] * r[i][1]; } return s / 2; };
@@ -704,8 +704,11 @@ async function ambilStatistik(kab) {
   const kelas = KELAS.filter(k => k.url), layer = k => k.url.replace(/\/export$/, '/0');
   const f = await esriFields(layer(kelas[0])), nm = f.map(x => x.name);
   const fTahun = cari(nm, /^(tahun|year|thn)$/i), fKode = cari(nm, RE_KODE), fTut = cari(nm, /^tutupan_id$/i);
-  const fLuas = cari(nm, /^(luas_?ha|luasha|luas_?hektar|hektar|hectares?)$/i) || cari(nm, /^luas$/i);
-  if (!fTahun || !fLuas || !fKode) throw new Error('Statistik per kabupaten tidak ditemukan pada layer penutupan lahan. Field yang tersedia: ' + nm.join(', ') + '.');
+  const kandidat = f.filter(x => /luas|area|hektar|hectare/i.test(x.name) && !/shape/i.test(x.name));
+  let luas = null;
+  [/^(luas_?ha|luasha|luas_?hektar|hektar|hectares?)$/i, /^luas$/i, /^luas/i].some(re => (luas = kandidat.find(x => re.test(x.name))));
+  const fLuas = luas && luas.name;
+  if (!fTahun || !fLuas || !fKode) throw new Error('Statistik per kabupaten tidak ditemukan pada layer penutupan lahan. Field yang tersedia: ' + nm.join(', ') + '. Detail layer: ' + layer(kelas[0]) + '?f=pjson');
   const tipe = (f.find(x => x.name === fKode) || {}).type || '';
   const nilai = kab.kode.map(v => /String/.test(tipe) ? "'" + String(v).replace(/'/g, "''") + "'" : Number(v)).join(',');
   const seri = {};
@@ -719,6 +722,10 @@ async function ambilStatistik(kab) {
     seri[k.id] = {};
     (j.features || []).forEach(ft => { const a = ft.attributes || {}, ha = Number(a.ha); if (a[fTahun] != null && isFinite(ha)) seri[k.id][a[fTahun]] = (seri[k.id][a[fTahun]] || 0) + ha; });
   }));
+  // satuan: ha. Bila nama/alias menyebut m2, atau total satu kabupaten tak masuk akal (> 50 juta), nilai dianggap m2 dan diubah ke ha.
+  const m2 = /m2|m\u00b2|meter/i.test(fLuas + ' ' + (luas.alias || '')), tot = {};
+  KELAS.forEach(k => Object.keys(seri[k.id] || {}).forEach(t => { tot[t] = (tot[t] || 0) + seri[k.id][t]; }));
+  if (m2 || Math.max.apply(null, Object.keys(tot).map(t => tot[t]).concat([0])) > 5e7) KELAS.forEach(k => Object.keys(seri[k.id] || {}).forEach(t => { seri[k.id][t] /= 1e4; }));
   return { seri: seri };
 }
 
@@ -770,7 +777,9 @@ function grafikSerial(tahun, kelas, seri) {
 /* ----- tampilan panel ----- */
 const ringkasKelas = sel => 'Kelas penutupan lahan: ' + sel.size + ' dari ' + KELAS.length + ' kelas';
 const selAktif = () => ANA.tab === 'rek' ? ANA.selRek : ANA.selSer;
-const swatch = k => '<span class="sw" style="background:' + warnaGraf(k) + '"></span>';
+const warnaDaftar = k => k.pola ? '#000000' : k.warna;
+const swatch = k => '<span class="sw" style="background:' + warnaDaftar(k) + '"></span>';
+const fmtSel = v => v >= 1e6 ? nf(v / 1e6, 2) + ' jt ha' : nf(v, 0) + ' ha';
 
 function tabelKab() {
   if (!ANA.kab || !ANA.kab.length) return '';
@@ -796,9 +805,8 @@ function aIsi() {
   const sel = selAktif();
   let h = '';
   if (ANA.tab === 'rek') h += '<label class="alabel" for="aTahun">Tahun</label><select id="aTahun" class="asel">' + ANA.data.tahun.slice().reverse().map(t => '<option' + (String(t) === String(ANA.tahun) ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
-  h += '<details class="adet"><summary id="aKelasSum">' + ringkasKelas(sel) + '</summary><div class="akelas">' +
-    KELAS.map(k => '<label class="ck"><input type="checkbox" data-k="' + k.id + '"' + (sel.has(k.id) ? ' checked' : '') + '>' + swatch(k) + esc(k.label) + '</label>').join('') +
-    '<div class="abtns"><button class="apil" data-pilih="all" type="button">Pilih semua</button><button class="apil" data-pilih="none" type="button">Kosongkan</button></div></div></details><div id="aHasil"></div>';
+  const kolom = g => '<div><div class="akh">' + g + '</div>' + KELAS.filter(k => k.grup === g).map(k => '<label class="ck"><input type="checkbox" data-k="' + k.id + '"' + (sel.has(k.id) ? ' checked' : '') + '>' + swatch(k) + esc(k.label) + '</label>').join('') + '</div>';
+  h += '<details class="adet"><summary id="aKelasSum">' + ringkasKelas(sel) + '</summary><div class="akelas"><div class="abtns akbtn"><button class="apil" data-pilih="all" type="button">Semua</button><button class="apil" data-pilih="hutan" type="button">Hutan</button><button class="apil" data-pilih="none" type="button">Kosongkan</button></div><div class="akcols">' + kolom('HUTAN') + kolom('LAINNYA') + '</div></div></details><div id="aHasil"></div>';
   el.innerHTML = h; aHasil();
 }
 
@@ -808,16 +816,16 @@ function aHasil() {
   if (ANA.tab === 'rek') {
     const nilai = k => (d.seri[k.id] || {})[ANA.tahun] || 0;
     const total = KELAS.reduce((a, k) => a + nilai(k), 0), terpilih = KELAS.filter(k => sel.has(k.id)).reduce((a, k) => a + nilai(k), 0);
-    const rows = KELAS.filter(k => sel.has(k.id) && nilai(k) > 0).map(k => ({ label: k.label, warna: warnaGraf(k), ha: nilai(k) })).sort((a, b) => b.ha - a.ha);
+    const rows = KELAS.filter(k => sel.has(k.id) && nilai(k) > 0).map(k => ({ label: k.label, warna: warnaGraf(k), warnaD: warnaDaftar(k), ha: nilai(k) })).sort((a, b) => b.ha - a.ha);
     h += '<div class="akpi"><div><span>Total luas wilayah</span><b>' + fmtJt(total) + '</b></div><div><span>Luas kelas terpilih</span><b>' + fmtJt(terpilih) + '</b></div><div><span>Porsi kelas terpilih</span><b>' + fmtPct(total ? terpilih / total * 100 : 0, 1) + '</b></div></div>';
     h += rows.length ? grafikBatang(rows) : '<div class="aproses">Tidak ada data untuk kelas dan tahun yang dipilih.</div>';
     h += '<details class="adet" data-tb="rek"' + (ANA.tb.rek ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th><th class="kn">Luas</th><th class="kn">% wilayah</th></tr>' +
-      rows.map(r => '<tr><td><span class="sw" style="background:' + r.warna + '"></span>' + esc(r.label) + '</td><td class="kn">' + nf(r.ha, 2) + ' ha</td><td class="kn">' + fmtPct(total ? r.ha / total * 100 : 0, 2) + '</td></tr>').join('') + '</table></div></details>';
+      rows.map(r => '<tr><td><span class="sw" style="background:' + r.warnaD + '"></span>' + esc(r.label) + '</td><td class="kn">' + nf(r.ha, 2) + ' ha</td><td class="kn">' + fmtPct(total ? r.ha / total * 100 : 0, 2) + '</td></tr>').join('') + '</table></div></details>';
   } else {
     const kl = KELAS.filter(k => sel.has(k.id) && d.tahun.some(t => (d.seri[k.id] || {})[t] > 0));
     h += kl.length ? grafikSerial(d.tahun, kl, d.seri) : '<div class="aproses">Pilih minimal satu kelas yang memiliki data.</div>';
     h += '<details class="adet" data-tb="ser"' + (ANA.tb.ser ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th>' + d.tahun.map(t => '<th class="kn">' + t + '</th>').join('') + '</tr>' +
-      kl.map(k => '<tr><td>' + swatch(k) + esc(k.label) + '</td>' + d.tahun.map(t => '<td class="kn">' + nf((d.seri[k.id] || {})[t] || 0, 2) + '</td>').join('') + '</tr>').join('') + '</table></div></details>';
+      kl.map(k => '<tr><td>' + swatch(k) + esc(k.label) + '</td>' + d.tahun.map(t => '<td class="kn">' + fmtSel((d.seri[k.id] || {})[t] || 0) + '</td>').join('') + '</tr>').join('') + '</table></div></details>';
   }
   el.innerHTML = h;
 }
@@ -901,7 +909,7 @@ function initAnalisis() {
     if (e.target.closest('#aHapus')) aHapusSemua();
     else if (tab) { ANA.tab = tab.dataset.tab; document.querySelectorAll('.atabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ANA.tab)); aIsi(); }
     else if (pil) {
-      const sel = selAktif(); if (pil.dataset.pilih === 'all') KELAS.forEach(k => sel.add(k.id)); else sel.clear();
+      const sel = selAktif(), mode = pil.dataset.pilih; sel.clear(); KELAS.forEach(k => { if (mode === 'all' || (mode === 'hutan' && k.grup === 'HUTAN')) sel.add(k.id); });
       document.querySelectorAll('.akelas input[data-k]').forEach(i => { i.checked = sel.has(i.dataset.k); });
       $('#aKelasSum').textContent = ringkasKelas(sel); aHasil();
     }

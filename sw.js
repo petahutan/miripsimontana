@@ -1,6 +1,6 @@
 /* sw.js - Service Worker Mirip Simontana
    Naikkan VERSI setiap kali Anda mengubah berkas frontend agar semua perangkat memperbarui cache. */
-const VERSI = 'mirip-simontana-v7';
+const VERSI = 'mirip-simontana-v8';
 const STATIS = ['./', './index.html', './css/style.css', './js/config.js', './js/app.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './ikon-data.txt'];
 // API Google Apps Script dan tile peta TIDAK pernah disimpan di cache (selalu data terbaru dari jaringan)
 const LEWATI = /(script\.google\.com|googleusercontent\.com|arcgisonline\.com|opentopomap\.org|kehutanan\.go\.id|menlhk\.go\.id)$/;
