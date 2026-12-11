@@ -701,26 +701,47 @@ async function cariKabupaten(items) {
 }
 
 async function ambilStatistik(kab) {
-  const kelas = KELAS.filter(k => k.url), layer = k => k.url.replace(/\/export$/, '/0');
+  const kelas = KELAS.filter(k => k.url), layer = k => k.url.replace(/\/export$/, '/0'), kd = k => (k.url.match(/pl_(\d+)/) || [])[1];
   const f = await esriFields(layer(kelas[0])), nm = f.map(x => x.name);
-  const fTahun = cari(nm, /^(tahun|year|thn)$/i), fKode = cari(nm, RE_KODE), fTut = cari(nm, /^tutupan_id$/i);
+  // Layer penutupan lahan: kota_id, kota_nama, prov_nama, tahun, tutupan_id, luas
+  const fTahun = cari(nm, /^(tahun|year|thn)$/i), fKode = cari(nm, /^kota_id$/i) || cari(nm, RE_KODE), fNama = cari(nm, /^kota_nama$/i), fProv = cari(nm, /^prov_nama$/i), fTut = cari(nm, /^tutupan_id$/i);
   const kandidat = f.filter(x => /luas|area|hektar|hectare/i.test(x.name) && !/shape/i.test(x.name));
   let luas = null;
   [/^(luas_?ha|luasha|luas_?hektar|hektar|hectares?)$/i, /^luas$/i, /^luas/i].some(re => (luas = kandidat.find(x => re.test(x.name))));
   const fLuas = luas && luas.name;
   if (!fTahun || !fLuas || !fKode) throw new Error('Statistik per kabupaten tidak ditemukan pada layer penutupan lahan. Field yang tersedia: ' + nm.join(', ') + '. Detail layer: ' + layer(kelas[0]) + '?f=pjson');
-  const tipe = (f.find(x => x.name === fKode) || {}).type || '';
-  const nilai = kab.kode.map(v => /String/.test(tipe) ? "'" + String(v).replace(/'/g, "''") + "'" : Number(v)).join(',');
+  const tipe = (f.find(x => x.name === fKode) || {}).type || '', q = v => /String/.test(tipe) ? "'" + String(v).replace(/'/g, "''") + "'" : Number(v);
+  const probe = ['2002', '2012', '2007', '2010'].map(c => kelas.find(k => kd(k) === c)).filter(Boolean);
+  const sq = s => String(s == null ? '' : s).toUpperCase().replace(/'/g, "''");
+  const nrm = s => String(s || '').toUpperCase().replace(/^(KABUPATEN|KAB\.?|KOTA)\s+/, '').trim();
+
+  // Petakan kabupaten/kota dari layer batas ke nilai kolom kode pada layer statistik (kode sama; bila tidak, cocokkan lewat nama)
+  async function petakan(b) {
+    const cnt = await Promise.all(probe.map(k => esriPost(layer(k) + '/query', { where: fKode + ' = ' + q(b.kode), returnCountOnly: 'true' }).then(j => j.count || 0).catch(() => 0)));
+    if (cnt.some(n => n > 0)) return q(b.kode);
+    if (!fNama) throw new Error('Kode ' + b.kode + ' tidak ditemukan pada layer statistik, dan layer tidak memiliki nama kabupaten untuk pencocokan.');
+    const cand = {};
+    await Promise.all(probe.map(k => esriPost(layer(k) + '/query', { where: 'UPPER(' + fNama + ") LIKE '%" + sq(nrm(b.nama)) + "%'", outFields: [fKode, fNama].concat(fProv ? [fProv] : []).join(','), returnDistinctValues: 'true', returnGeometry: 'false' })
+      .then(j => (j.features || []).forEach(ft => { const at = ft.attributes || {}; cand[at[fKode]] = at; })).catch(() => 0)));
+    let c = Object.keys(cand).map(id => cand[id]);
+    if (fProv && b.provinsi) { const p = c.filter(at => nrm(at[fProv]) === nrm(b.provinsi)); if (p.length) c = p; }
+    const tepat = c.filter(at => String(at[fNama]).toUpperCase() === String(b.nama).toUpperCase()), mirip = c.filter(at => nrm(at[fNama]) === nrm(b.nama));
+    const pilih = tepat.length === 1 ? tepat : c.length === 1 ? c : mirip.length === 1 ? mirip : [];
+    if (pilih.length !== 1) throw new Error('Kabupaten/kota ' + b.nama + ' tidak dapat dicocokkan dengan data statistik (' + c.length + ' kandidat).');
+    return q(pilih[0][fKode]);
+  }
+  const nilai = []; for (const b of kab.baris) nilai.push(await petakan(b));
+
   const seri = {};
   await Promise.all(kelas.map(async k => {
-    const kode = (k.url.match(/pl_(\d+)/) || [])[1];
+    const kode = kd(k);
     const j = await esriPost(layer(k) + '/query', {
-      where: fKode + ' IN (' + nilai + ')' + (fTut && kode ? ' AND ' + fTut + ' = ' + kode : ''),
+      where: fKode + ' IN (' + nilai.join(',') + ')' + (fTut && kode ? ' AND ' + fTut + ' = ' + kode : ''),
       outStatistics: JSON.stringify([{ statisticType: 'sum', onStatisticField: fLuas, outStatisticFieldName: 'ha' }]),
       groupByFieldsForStatistics: fTahun, returnGeometry: 'false'
     });
     seri[k.id] = {};
-    (j.features || []).forEach(ft => { const a = ft.attributes || {}, ha = Number(a.ha); if (a[fTahun] != null && isFinite(ha)) seri[k.id][a[fTahun]] = (seri[k.id][a[fTahun]] || 0) + ha; });
+    (j.features || []).forEach(ft => { const at = ft.attributes || {}, ha = Number(at.ha); if (at[fTahun] != null && isFinite(ha)) seri[k.id][at[fTahun]] = (seri[k.id][at[fTahun]] || 0) + ha; });
   }));
   // satuan: ha. Bila nama/alias menyebut m2, atau total satu kabupaten tak masuk akal (> 50 juta), nilai dianggap m2 dan diubah ke ha.
   const m2 = /m2|m\u00b2|meter/i.test(fLuas + ' ' + (luas.alias || '')), tot = {};
