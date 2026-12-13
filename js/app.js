@@ -661,11 +661,23 @@ function ticks(maks, bagi) {
 
 /* ----- ArcGIS REST: batas kabupaten/kota dan statistik ----- */
 const _fcache = {};
-async function esriPost(url, params) {
-  let r;
-  try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(Object.assign({ f: 'json' }, params)).toString() }); }
-  catch (e) { throw new Error('Tidak dapat menghubungi server peta (jaringan atau izin CORS).'); }
-  const j = await r.json();
+let JEDA_ULANG = 2000;
+const jeda = ms => new Promise(ok => setTimeout(ok, ms));
+async function esriPost(url, params, coba = 0) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 90000);
+  let r, teks;
+  try {
+    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(Object.assign({ f: 'json' }, params)).toString(), signal: ctl.signal });
+    teks = await r.text();
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('Server peta tidak merespons dalam 90 detik.');
+    throw new Error('Tidak dapat menghubungi server peta (jaringan atau izin CORS).');
+  } finally { clearTimeout(t); }
+  let j = null; try { j = JSON.parse(teks); } catch (e) {}
+  // Server sibuk: halaman HTML galat (502/503/504) atau galat JSON 5xx -> ulangi dengan jeda
+  const sibuk = !j ? (r.status === 429 || r.status >= 500 || /^\s*<(!doctype|html)/i.test(teks)) : !!(j.error && [429, 500, 502, 503, 504].includes(Number(j.error.code)));
+  if (sibuk && coba < 2) { await jeda(JEDA_ULANG * (coba + 1)); return esriPost(url, params, coba + 1); }
+  if (!j) throw new Error('Server peta mengembalikan halaman galat (HTTP ' + r.status + '). Server mungkin sedang sibuk; coba lagi beberapa saat lagi.');
   if (j.error) throw new Error('Server peta: ' + (j.error.message || 'galat tak dikenal') + '.');
   return j;
 }
@@ -689,16 +701,21 @@ async function cariKabupaten(items) {
   if (!fKode || !fNama) throw new Error('Field kabupaten/kota pada layer batas tidak dikenali. Field yang tersedia: ' + nm.join(', ') + '.');
   const j = await esriPost(url + '/query', {
     where: '1=1', geometry: JSON.stringify({ rings: cincinEsri(items), spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryPolygon',
-    inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'false'
+    inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'true', outSR: '4326', maxAllowableOffset: '0.005', geometryPrecision: '4'
   });
-  const dilihat = {}, baris = [];
+  const dilihat = {}, baris = []; let bb = null;
+  const pakai = (x, y) => { bb = bb ? [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)] : [x, y, x, y]; };
   (j.features || []).forEach(ft => {
-    const a = ft.attributes || {}, kode = a[fKode];
+    const at = ft.attributes || {}, kode = at[fKode];
     if (kode == null || dilihat[kode]) return; dilihat[kode] = 1;
-    baris.push({ nama: a[fNama], provinsi: fProv ? a[fProv] : '-', kode: kode });
+    baris.push({ nama: at[fNama], provinsi: fProv ? at[fProv] : '-', kode: kode });
+    ((ft.geometry && ft.geometry.rings) || []).forEach(r => r.forEach(c => pakai(c[0], c[1])));
   });
-  return { baris: baris, kode: baris.map(b => b.kode) };
+  if (bb && !(Math.abs(bb[0]) <= 180 && Math.abs(bb[2]) <= 180 && Math.abs(bb[1]) <= 90 && Math.abs(bb[3]) <= 90)) bb = null;   // bukan derajat: abaikan
+  return { baris: baris, kode: baris.map(b => b.kode), bbox: bb };
 }
+
+const aProgres = (n, m) => { const e = $('#aProg'); if (e) e.textContent = 'Menghitung statistik penutupan lahan\u2026 (' + n + '/' + m + ' kelas)'; };
 
 async function ambilStatistik(kab) {
   const kelas = KELAS.filter(k => k.url), layer = k => k.url.replace(/\/export$/, '/0'), kd = k => (k.url.match(/pl_(\d+)/) || [])[1];
@@ -711,18 +728,25 @@ async function ambilStatistik(kab) {
   const fLuas = luas && luas.name;
   if (!fTahun || !fLuas || !fKode) throw new Error('Statistik per kabupaten tidak ditemukan pada layer penutupan lahan. Field yang tersedia: ' + nm.join(', ') + '. Detail layer: ' + layer(kelas[0]) + '?f=pjson');
   const tipe = (f.find(x => x.name === fKode) || {}).type || '', q = v => /String/.test(tipe) ? "'" + String(v).replace(/'/g, "''") + "'" : Number(v);
+  // Filter jangkauan (bbox) kabupaten memakai indeks spasial layer, sehingga query jauh lebih ringan
+  const ruang = kab.bbox ? { geometry: kab.bbox.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelEnvelopeIntersects' } : {};
   const probe = ['2002', '2012', '2007', '2010'].map(c => kelas.find(k => kd(k) === c)).filter(Boolean);
   const sq = s => String(s == null ? '' : s).toUpperCase().replace(/'/g, "''");
   const nrm = s => String(s || '').toUpperCase().replace(/^(KABUPATEN|KAB\.?|KOTA)\s+/, '').trim();
 
   // Petakan kabupaten/kota dari layer batas ke nilai kolom kode pada layer statistik (kode sama; bila tidak, cocokkan lewat nama)
   async function petakan(b) {
-    const cnt = await Promise.all(probe.map(k => esriPost(layer(k) + '/query', { where: fKode + ' = ' + q(b.kode), returnCountOnly: 'true' }).then(j => j.count || 0).catch(() => 0)));
-    if (cnt.some(n => n > 0)) return q(b.kode);
+    for (const k of probe) {
+      const j = await esriPost(layer(k) + '/query', Object.assign({ where: fKode + ' = ' + q(b.kode), returnCountOnly: 'true' }, ruang));
+      if ((j.count || 0) > 0) return q(b.kode);
+    }
     if (!fNama) throw new Error('Kode ' + b.kode + ' tidak ditemukan pada layer statistik, dan layer tidak memiliki nama kabupaten untuk pencocokan.');
     const cand = {};
-    await Promise.all(probe.map(k => esriPost(layer(k) + '/query', { where: 'UPPER(' + fNama + ") LIKE '%" + sq(nrm(b.nama)) + "%'", outFields: [fKode, fNama].concat(fProv ? [fProv] : []).join(','), returnDistinctValues: 'true', returnGeometry: 'false' })
-      .then(j => (j.features || []).forEach(ft => { const at = ft.attributes || {}; cand[at[fKode]] = at; })).catch(() => 0)));
+    for (const k of probe) {
+      const j = await esriPost(layer(k) + '/query', Object.assign({ where: 'UPPER(' + fNama + ") LIKE '%" + sq(nrm(b.nama)) + "%'", outFields: [fKode, fNama].concat(fProv ? [fProv] : []).join(','), returnDistinctValues: 'true', returnGeometry: 'false' }, ruang));
+      (j.features || []).forEach(ft => { const at = ft.attributes || {}; cand[at[fKode]] = at; });
+      if (Object.keys(cand).length) break;
+    }
     let c = Object.keys(cand).map(id => cand[id]);
     if (fProv && b.provinsi) { const p = c.filter(at => nrm(at[fProv]) === nrm(b.provinsi)); if (p.length) c = p; }
     const tepat = c.filter(at => String(at[fNama]).toUpperCase() === String(b.nama).toUpperCase()), mirip = c.filter(at => nrm(at[fNama]) === nrm(b.nama));
@@ -732,21 +756,30 @@ async function ambilStatistik(kab) {
   }
   const nilai = []; for (const b of kab.baris) nilai.push(await petakan(b));
 
-  const seri = {};
-  await Promise.all(kelas.map(async k => {
-    const kode = kd(k);
-    const j = await esriPost(layer(k) + '/query', {
-      where: fKode + ' IN (' + nilai.join(',') + ')' + (fTut && kode ? ' AND ' + fTut + ' = ' + kode : ''),
-      outStatistics: JSON.stringify([{ statisticType: 'sum', onStatisticField: fLuas, outStatisticFieldName: 'ha' }]),
-      groupByFieldsForStatistics: fTahun, returnGeometry: 'false'
-    });
-    seri[k.id] = {};
-    (j.features || []).forEach(ft => { const at = ft.attributes || {}, ha = Number(at.ha); if (at[fTahun] != null && isFinite(ha)) seri[k.id][at[fTahun]] = (seri[k.id][at[fTahun]] || 0) + ha; });
-  }));
+  const kunci = 'sim_an1_' + nilai.join('|');   // hasil disimpan 7 hari agar server peta tidak dibebani berulang
+  try { const c = JSON.parse(localStorage.getItem(kunci)); if (c && c.seri && Date.now() - c.t < 6048e5) return { seri: c.seri }; } catch (e) {}
+
+  const seri = {}, antre = kelas.slice(); let selesai = 0;
+  const kerja = async () => {   // paling banyak 3 permintaan statistik sekaligus
+    while (antre.length) {
+      const k = antre.shift(), kode = kd(k);
+      const j = await esriPost(layer(k) + '/query', Object.assign({
+        where: fKode + ' IN (' + nilai.join(',') + ')' + (fTut && kode ? ' AND ' + fTut + ' = ' + kode : ''),
+        outStatistics: JSON.stringify([{ statisticType: 'sum', onStatisticField: fLuas, outStatisticFieldName: 'ha' }]),
+        groupByFieldsForStatistics: fTahun, returnGeometry: 'false'
+      }, ruang));
+      seri[k.id] = {};
+      (j.features || []).forEach(ft => { const at = ft.attributes || {}, ha = Number(at.ha); if (at[fTahun] != null && isFinite(ha)) seri[k.id][at[fTahun]] = (seri[k.id][at[fTahun]] || 0) + ha; });
+      aProgres(++selesai, kelas.length);
+    }
+  };
+  aProgres(0, kelas.length);
+  await Promise.all([kerja(), kerja(), kerja()]);
   // satuan: ha. Bila nama/alias menyebut m2, atau total satu kabupaten tak masuk akal (> 50 juta), nilai dianggap m2 dan diubah ke ha.
   const m2 = /m2|m\u00b2|meter/i.test(fLuas + ' ' + (luas.alias || '')), tot = {};
   KELAS.forEach(k => Object.keys(seri[k.id] || {}).forEach(t => { tot[t] = (tot[t] || 0) + seri[k.id][t]; }));
   if (m2 || Math.max.apply(null, Object.keys(tot).map(t => tot[t]).concat([0])) > 5e7) KELAS.forEach(k => Object.keys(seri[k.id] || {}).forEach(t => { seri[k.id][t] /= 1e4; }));
+  try { localStorage.setItem(kunci, JSON.stringify({ t: Date.now(), seri: seri })); } catch (e) {}
   return { seri: seri };
 }
 
@@ -814,7 +847,7 @@ function renderAnalisis() {
   if (!ANA.kab && !ANA.err) h += '<div class="aproses"><i class="spin"></i>Mencari kabupaten/kota yang beririsan\u2026</div>';
   h += tabelKab();
   if (ANA.err) h += '<div class="anote aerr">' + esc(ANA.err) + '</div>';
-  else if (ANA.kab && !ANA.data) h += '<div class="aproses"><i class="spin"></i>Menghitung statistik penutupan lahan\u2026</div>';
+  else if (ANA.kab && !ANA.data) h += '<div class="aproses"><i class="spin"></i><span id="aProg">Menghitung statistik penutupan lahan\u2026</span></div>';
   if (ANA.data) h += '<div class="anote">Grafik di bawah mencakup seluruh wilayah kabupaten/kota di atas, bukan hanya bagian yang terkena poligon Anda.</div>' +
     '<div class="atabs"><button type="button" data-tab="rek" class="' + (ANA.tab === 'rek' ? 'on' : '') + '">Rekalkulasi</button><button type="button" data-tab="ser" class="' + (ANA.tab === 'ser' ? 'on' : '') + '">Serial</button></div><div id="aIsi"></div>';
   aTampil(h);
