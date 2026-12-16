@@ -617,7 +617,7 @@ document.addEventListener('DOMContentLoaded', () => { if (window.matchMedia('(di
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Service worker gagal:', e)));
 
 /* ---------- Analisis area (berkas dibaca di browser; hanya poligon yang dianalisis) ---------- */
-const ANALISIS_MAKS_BYTE = 5 * 1024 * 1024, ANALISIS_MAKS_POLIGON = 200;
+const ANALISIS_MAKS_BYTE = 5 * 1024 * 1024, ANALISIS_MAKS_POLIGON = 1000;
 let grpAnalisis = null, shpLib = null;
 // Sumber data: batas kabupaten/kota dan statistik per kelas penutupan lahan (layanan ArcGIS). Dapat diganti lewat KONFIGURASI_APP.ANALISIS.
 const ANALISIS_CFG = Object.assign({
@@ -699,20 +699,132 @@ async function cariKabupaten(items) {
   const fNama = cari(nm, /^(kabupaten|kab_?kota|kabkota|nama_?kab\w*|nm_?kab\w*|wadmkk|nama_?kabupaten)$/i) ||
     cari(nm.filter(n => n !== fKode && n !== fProv && !/kode|kd|id|prov|shape|objectid/i.test(n)), /kab|kota|nama/i);
   if (!fKode || !fNama) throw new Error('Field kabupaten/kota pada layer batas tidak dikenali. Field yang tersedia: ' + nm.join(', ') + '.');
-  const j = await esriPost(url + '/query', {
-    where: '1=1', geometry: JSON.stringify({ rings: cincinEsri(items), spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryPolygon',
-    inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'true', outSR: '4326', maxAllowableOffset: '0.005', geometryPrecision: '4'
-  });
+  // Poligon dikelompokkan (maks. ~12.000 titik per permintaan) agar permintaan tidak terlalu besar
+  const kelompok = []; let cur = [], n = 0;
+  items.forEach(it => { const v = it.p.reduce((s, r) => s + r.length, 0); if (cur.length && n + v > 12000) { kelompok.push(cur); cur = []; n = 0; } cur.push(it); n += v; });
+  if (cur.length) kelompok.push(cur);
   const dilihat = {}, baris = []; let bb = null;
   const pakai = (x, y) => { bb = bb ? [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)] : [x, y, x, y]; };
-  (j.features || []).forEach(ft => {
-    const at = ft.attributes || {}, kode = at[fKode];
-    if (kode == null || dilihat[kode]) return; dilihat[kode] = 1;
-    baris.push({ nama: at[fNama], provinsi: fProv ? at[fProv] : '-', kode: kode });
-    ((ft.geometry && ft.geometry.rings) || []).forEach(r => r.forEach(c => pakai(c[0], c[1])));
-  });
+  for (const g of kelompok) {
+    const j = await esriPost(url + '/query', {
+      where: '1=1', geometry: JSON.stringify({ rings: cincinEsri(g), spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryPolygon',
+      inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'true', outSR: '4326', maxAllowableOffset: '0.005', geometryPrecision: '4'
+    });
+    (j.features || []).forEach(ft => {
+      const at = ft.attributes || {}, kode = at[fKode];
+      if (kode == null) return;
+      ((ft.geometry && ft.geometry.rings) || []).forEach(r => r.forEach(c => pakai(c[0], c[1])));   // jangkauan gabungan, termasuk kabupaten yang sama dari kelompok lain
+      if (dilihat[kode]) return; dilihat[kode] = 1;
+      baris.push({ nama: at[fNama], provinsi: fProv ? at[fProv] : '-', kode: kode });
+    });
+  }
   if (bb && !(Math.abs(bb[0]) <= 180 && Math.abs(bb[2]) <= 180 && Math.abs(bb[1]) <= 90 && Math.abs(bb[3]) <= 90)) bb = null;   // bukan derajat: abaikan
   return { baris: baris, kode: baris.map(b => b.kode), bbox: bb };
+}
+
+/* ----- API statistik situs asli: get-statistik-rekalkulasi (tanpa menghitung jutaan poligon) ----- */
+const SIM_API = 'https://simontana.kehutanan.go.id/admin/api/frontend/';
+const ID_HUTAN = [24, 25, 27, 28, 26, 29, 7];   // id kelas hutan seperti pada permintaan situs asli
+const nrmN = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ALIAS_KELAS = { semakbelukar: 'sb', semakbelukarrawa: 'sr', savana: 'sv', savanapadangrumput: 'sv', tanahterbuka: 'lt', lahanterbuka: 'lt', hutantanamanindustrihti: 'ht', hutantanamanindustri: 'ht', pertanianlahankeringbercampurdgnsemak: 'plc', pertanianlahankeringbercampursemak: 'plc', pertanianlahankeringcampur: 'plc' };
+function cocokKelas(nama) {
+  const n = nrmN(nama); if (!n) return null;
+  return KELAS.find(k => k.id === ALIAS_KELAS[n]) || KELAS.find(k => nrmN(k.label) === n) || null;
+}
+const lsBaca = (k, ttl) => { try { const c = JSON.parse(localStorage.getItem(k)); return c && Date.now() - c.t < ttl ? c.v : null; } catch (e) { return null; } };
+const lsTulis = (k, v) => { try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v: v })); } catch (e) {} };
+const apiP = (fn, args) => new Promise(ok => api(fn, args, ok));
+let viaProksi = (() => { try { return localStorage.getItem('sim_proksi') === '1'; } catch (e) { return false; } })();
+const setProksi = () => { viaProksi = true; try { localStorage.setItem('sim_proksi', '1'); } catch (e) {} };
+
+async function simDirect(jalur, params, metode) {   // gagal CORS = TypeError
+  const q = new URLSearchParams(params).toString();
+  const r = await fetch(SIM_API + jalur + (metode === 'GET' ? '?' + q : ''), metode === 'GET' ? {} : { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: q });
+  return r.json();
+}
+async function simParam(kel) {
+  if (!viaProksi) { try { return await simDirect('param', { kel: kel, lang: 'id' }, 'GET'); } catch (e) { if (e && e.name === 'TypeError') setProksi(); } }
+  const r = await apiP('paramSimontana', [SESI.token, kel]);
+  if (!r || !r.success) throw new Error((r && r.message) || 'Parameter Simontana tidak dapat diambil.');
+  return r.data;
+}
+async function daftarTahun() {
+  const c = lsBaca('sim_tahun', 7 * 864e5); if (c) return c;
+  let th = [];
+  try { th = Array.from(new Set((JSON.stringify(await simParam('tahun')).match(/\b(?:19|20)\d{2}\b/g) || []).map(Number))).filter(t => t >= 1980 && t <= 2100).sort((x, y) => x - y); } catch (e) {}
+  const dari = th.length >= 2;
+  if (!dari) th = [1990, 1996, 2000, 2003, 2006, 2009].concat(Array.from({ length: 15 }, (_, i) => 2011 + i));   // cadangan bila daftar tahun tak terbaca
+  if (dari) lsTulis('sim_tahun', th);
+  return th;
+}
+async function idKelasApi() {
+  const c = lsBaca('sim_idkelas', 30 * 864e5); if (c) return c;
+  const ids = ID_HUTAN.slice(); let ok = false;
+  try {
+    const telusur = o => {
+      if (Array.isArray(o)) o.forEach(telusur);
+      else if (o && typeof o === 'object') {
+        const id = Number(o.id), nama = [o.nama, o.name, o.tutupan, o.label, o.text, o.nama_tutupan].find(x => typeof x === 'string');
+        if (o.id != null && o.id !== '' && isFinite(id) && nama && cocokKelas(nama) && !ids.includes(id)) ids.push(id);
+        Object.keys(o).forEach(k => { if (o[k] && typeof o[k] === 'object') telusur(o[k]); });
+      }
+    };
+    telusur(await simParam('tutupan')); ok = true;
+  } catch (e) {}
+  if (ok && ids.length > ID_HUTAN.length) lsTulis('sim_idkelas', ids);
+  return ids;
+}
+async function rekalMentah(kota, tahunList, ids) {   // balasan mentah per tahun: dari cache perangkat, langsung ke Simontana, atau lewat proksi GAS
+  const hasil = {}, idStr = ids.join(','), kunci = t => 'sim_rk1_' + kota + '_' + t + '_' + ids.join('.'), perlu = [];
+  tahunList.forEach(t => { const c = lsBaca(kunci(t), 7 * 864e5); if (c) hasil[t] = c; else perlu.push(t); });
+  const dapat = {};
+  if (perlu.length && !viaProksi) {
+    const antre = perlu.slice();
+    const kerja = async () => { while (antre.length) { const t = antre.shift(); dapat[t] = await simDirect('get-statistik-rekalkulasi', { kelas_tutupan_lahan: idStr, tahun: t, kota_id: kota, revisi: 0, lang: 'id' }, 'POST'); } };
+    try { await Promise.all([kerja(), kerja(), kerja(), kerja()]); } catch (e) { if (e && e.name === 'TypeError') setProksi(); }
+  }
+  const sisa = perlu.filter(t => !dapat[t]);
+  if (sisa.length) {
+    const r = await apiP('statistikSimontana', [SESI.token, kota, sisa, idStr]);
+    if (!r || !r.success) throw new Error((r && r.message) || 'Statistik Simontana tidak dapat diambil.');
+    Object.assign(dapat, r.data);
+  }
+  perlu.forEach(t => { if (dapat[t]) { lsTulis(kunci(t), dapat[t]); hasil[t] = dapat[t]; } });
+  return hasil;
+}
+function parseRekal(j) {
+  const kelas = {}; let prop = 0;
+  if (!j || j.status === false) return { prop: 0, kelas: kelas };
+  ((j.info && j.info.legend) || []).forEach(l => { const k = cocokKelas(l.tutupan), v = Number(l.value); if (k && isFinite(v)) kelas[k.id] = (kelas[k.id] || 0) + v; });
+  (j.data || []).forEach(d => { if (Number(d.luas_prop) > prop) prop = Number(d.luas_prop); });
+  return { prop: prop, kelas: kelas };
+}
+async function dataTahun(kab, tahunList, ids) {   // gabungan seluruh kabupaten/kota yang beririsan
+  const hasil = {}; tahunList.forEach(t => { hasil[t] = { prop: 0, kelas: {} }; });
+  for (const b of kab.baris) {
+    const mentah = await rekalMentah(b.kode, tahunList, ids);
+    tahunList.forEach(t => { const p = parseRekal(mentah[t]); hasil[t].prop += p.prop; Object.keys(p.kelas).forEach(id => { hasil[t].kelas[id] = (hasil[t].kelas[id] || 0) + p.kelas[id]; }); });
+  }
+  return hasil;
+}
+async function dataApi(kab) {   // hanya tahun terbaru dimuat di awal agar hasil cepat tampil; tahun lain dimuat saat dibutuhkan
+  const [tahun, ids] = await Promise.all([daftarTahun(), idKelasApi()]), terbaru = tahun[tahun.length - 1];
+  const thn = await dataTahun(kab, [terbaru], ids);
+  if (!thn[terbaru].prop && !Object.keys(thn[terbaru].kelas).length) throw new Error('API tidak mengembalikan data untuk tahun ' + terbaru);
+  return { sumber: 'api', tahun: tahun, thn: thn, ids: ids, kab: kab, lengkap: false };
+}
+async function dataArcGIS(kab) {   // cadangan bila API Simontana tak dapat dijangkau
+  const nz = normalisasi(await ambilStatistik(kab)), thn = {};
+  nz.tahun.forEach(t => { const kelas = {}; let jml = 0; KELAS.forEach(k => { const v = (nz.seri[k.id] || {})[t] || 0; if (v > 0) { kelas[k.id] = v; jml += v; } }); thn[t] = { prop: jml, kelas: kelas }; });
+  return { sumber: 'arcgis', tahun: nz.tahun, thn: thn, lengkap: true, kab: kab };
+}
+async function pastikanTahun(list, onProg) {
+  const d = ANA.data, perlu = list.filter(t => !d.thn[t]);
+  if (!perlu.length || d.sumber !== 'api') return;
+  for (let i = 0; i < perlu.length; i += 6) {
+    Object.assign(d.thn, await dataTahun(d.kab, perlu.slice(i, i + 6), d.ids));
+    if (onProg) onProg(Math.min(i + 6, perlu.length), perlu.length);
+  }
 }
 
 const aProgres = (n, m) => { const e = $('#aProg'); if (e) e.textContent = 'Menghitung statistik penutupan lahan\u2026 (' + n + '/' + m + ' kelas)'; };
@@ -846,6 +958,7 @@ function renderAnalisis() {
   let h = '<div class="afile"><div><div class="afn">' + esc(ANA.nama) + '</div><div class="afs">' + ANA.n + ' poligon \u00b7 ' + ANA.titik + ' titik</div></div><button class="apil" id="aHapus" type="button">Hapus</button></div>';
   if (!ANA.kab && !ANA.err) h += '<div class="aproses"><i class="spin"></i>Mencari kabupaten/kota yang beririsan\u2026</div>';
   h += tabelKab();
+  if (ANA.catatan) h += '<div class="anote">' + esc(ANA.catatan) + '</div>';
   if (ANA.err) h += '<div class="anote aerr">' + esc(ANA.err) + '</div>';
   else if (ANA.kab && !ANA.data) h += '<div class="aproses"><i class="spin"></i><span id="aProg">Menghitung statistik penutupan lahan\u2026</span></div>';
   if (ANA.data) h += '<div class="anote">Grafik di bawah mencakup seluruh wilayah kabupaten/kota di atas, bukan hanya bagian yang terkena poligon Anda.</div>' +
@@ -864,22 +977,36 @@ function aIsi() {
   el.innerHTML = h; aHasil();
 }
 
+function aMuat(el, teks) { el.innerHTML = '<div class="aproses"><i class="spin"></i><span id="aProg2">' + teks + '</span></div>'; }
+const aGalat = e => { const x = $('#aHasil'); if (x) x.innerHTML = '<div class="anote aerr">' + esc(e.message || 'Gagal memuat data.') + '</div>'; };
+
 function aHasil() {
   const el = $('#aHasil'); if (!el) return;
   const d = ANA.data, sel = selAktif(); let h = '';
   if (ANA.tab === 'rek') {
-    const nilai = k => (d.seri[k.id] || {})[ANA.tahun] || 0;
-    const total = KELAS.reduce((a, k) => a + nilai(k), 0), terpilih = KELAS.filter(k => sel.has(k.id)).reduce((a, k) => a + nilai(k), 0);
-    const rows = KELAS.filter(k => sel.has(k.id) && nilai(k) > 0).map(k => ({ label: k.label, warna: warnaGraf(k), warnaD: warnaDaftar(k), ha: nilai(k) })).sort((a, b) => b.ha - a.ha);
+    const t0 = ANA.tahun, dt = d.thn[t0];
+    if (!dt) { aMuat(el, 'Memuat data tahun ' + t0 + '\u2026'); pastikanTahun([t0]).then(() => { if (ANA.tab === 'rek' && ANA.tahun === t0) aHasil(); }).catch(aGalat); return; }
+    const nilai = k => dt.kelas[k.id] || 0;
+    const jumlah = KELAS.reduce((s, k) => s + nilai(k), 0), total = dt.prop > 0 ? dt.prop : jumlah;
+    const terpilih = KELAS.filter(k => sel.has(k.id)).reduce((s, k) => s + nilai(k), 0);
+    const rows = KELAS.filter(k => sel.has(k.id) && nilai(k) > 0).map(k => ({ label: k.label, warna: warnaGraf(k), warnaD: warnaDaftar(k), ha: nilai(k) })).sort((x, y) => y.ha - x.ha);
     h += '<div class="akpi"><div><span>Total luas wilayah</span><b>' + fmtJt(total) + '</b></div><div><span>Luas kelas terpilih</span><b>' + fmtJt(terpilih) + '</b></div><div><span>Porsi kelas terpilih</span><b>' + fmtPct(total ? terpilih / total * 100 : 0, 1) + '</b></div></div>';
     h += rows.length ? grafikBatang(rows) : '<div class="aproses">Tidak ada data untuk kelas dan tahun yang dipilih.</div>';
     h += '<details class="adet" data-tb="rek"' + (ANA.tb.rek ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th><th class="kn">Luas</th><th class="kn">% wilayah</th></tr>' +
       rows.map(r => '<tr><td><span class="sw" style="background:' + r.warnaD + '"></span>' + esc(r.label) + '</td><td class="kn">' + nf(r.ha, 2) + ' ha</td><td class="kn">' + fmtPct(total ? r.ha / total * 100 : 0, 2) + '</td></tr>').join('') + '</table></div></details>';
   } else {
-    const kl = KELAS.filter(k => sel.has(k.id) && d.tahun.some(t => (d.seri[k.id] || {})[t] > 0));
-    h += kl.length ? grafikSerial(d.tahun, kl, d.seri) : '<div class="aproses">Pilih minimal satu kelas yang memiliki data.</div>';
-    h += '<details class="adet" data-tb="ser"' + (ANA.tb.ser ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th>' + d.tahun.map(t => '<th class="kn">' + t + '</th>').join('') + '</tr>' +
-      kl.map(k => '<tr><td>' + swatch(k) + esc(k.label) + '</td>' + d.tahun.map(t => '<td class="kn">' + fmtSel((d.seri[k.id] || {})[t] || 0) + '</td>').join('') + '</tr>').join('') + '</table></div></details>';
+    if (!d.lengkap) {
+      aMuat(el, 'Memuat data semua tahun\u2026');
+      pastikanTahun(d.tahun, (n, m) => { const e = $('#aProg2'); if (e) e.textContent = 'Memuat data semua tahun\u2026 (' + n + '/' + m + ')'; })
+        .then(() => { d.lengkap = true; if (ANA.tab === 'ser') aHasil(); }).catch(aGalat);
+      return;
+    }
+    const seri = {}; KELAS.forEach(k => { seri[k.id] = {}; d.tahun.forEach(t => { const dt = d.thn[t]; if (dt && dt.kelas[k.id] > 0) seri[k.id][t] = dt.kelas[k.id]; }); });
+    const tahun = d.tahun.filter(t => KELAS.some(k => seri[k.id][t] > 0));
+    const kl = KELAS.filter(k => sel.has(k.id) && tahun.some(t => seri[k.id][t] > 0));
+    h += kl.length ? grafikSerial(tahun, kl, seri) : '<div class="aproses">Pilih minimal satu kelas yang memiliki data.</div>';
+    h += '<details class="adet" data-tb="ser"' + (ANA.tb.ser ? ' open' : '') + '><summary>Lihat tabel</summary><div class="ubox"><table class="ut"><tr><th>Kelas</th>' + tahun.map(t => '<th class="kn">' + t + '</th>').join('') + '</tr>' +
+      kl.map(k => '<tr><td>' + swatch(k) + esc(k.label) + '</td>' + tahun.map(t => '<td class="kn">' + fmtSel(seri[k.id][t] || 0) + '</td>').join('') + '</tr>').join('') + '</table></div></details>';
   }
   el.innerHTML = h;
 }
@@ -887,7 +1014,7 @@ function aHasil() {
 function aAwal() {
   $('#panelAnalisis').classList.remove('lebar');
   aTampil('<div class="adrop" id="aDrop" tabindex="0"><b>Pilih atau tarik berkas ke sini</b>' +
-    '<p>Shapefile (.zip berisi .shp, .shx, .dbf, .prj) atau GeoJSON \u00b7 maks. 5 MB \u00b7 maks. 200 poligon</p>' +
+    '<p>Shapefile (.zip berisi .shp, .shx, .dbf, .prj) atau GeoJSON \u00b7 maks. 5 MB \u00b7 maks. 1000 poligon</p>' +
     '<small>Berkas tidak diunggah ke server; dibaca di browser Anda. Hanya poligon yang dianalisis.</small></div><div id="aErr" class="merr"></div>');
   const z = $('#aDrop');
   z.onclick = () => $('#fileAnalisis').click();
@@ -905,7 +1032,13 @@ async function jalankanAnalisis(items) {
     const kab = await cariKabupaten(items); if (id !== ANA.id) return;
     ANA.kab = kab.baris; renderAnalisis();
     if (!kab.baris.length) { ANA.err = 'Poligon tidak beririsan dengan batas kabupaten/kota mana pun.'; renderAnalisis(); return; }
-    const data = normalisasi(await (ANALISIS_CFG.statistik ? ANALISIS_CFG.statistik(kab) : ambilStatistik(kab))); if (id !== ANA.id) return;
+    let data;
+    try { data = await dataApi(kab); }
+    catch (e1) {
+      try { data = await dataArcGIS(kab); ANA.catatan = 'Statistik dihitung dari layer peta karena API Simontana tidak dapat dijangkau (' + e1.message + ').'; }
+      catch (e2) { throw new Error('Statistik gagal. API Simontana: ' + e1.message + ' | Layer peta: ' + e2.message); }
+    }
+    if (id !== ANA.id) return;
     ANA.data = data; ANA.tahun = data.tahun[data.tahun.length - 1]; renderAnalisis();
   } catch (e) { if (id === ANA.id) { ANA.err = e.message || 'Analisis gagal.'; renderAnalisis(); } }
 }
@@ -940,7 +1073,7 @@ async function analisisBerkas(f) {
     });
     map.fitBounds(grpAnalisis.getBounds(), { padding: [30, 30] });
     Object.assign(ANA, { nama: nama, n: items.length, titik: items.reduce((a, it) => a + it.p.reduce((b, r) => b + r.length, 0), 0), abaikan: abaikan,
-      tab: 'rek', tahun: null, kab: null, data: null, err: '', tb: {},
+      tab: 'rek', tahun: null, kab: null, data: null, err: '', catatan: '', tb: {},
       selRek: new Set(KELAS.filter(k => k.grup === 'HUTAN').map(k => k.id)), selSer: new Set(KELAS.map(k => k.id)) });
     renderAnalisis();
     jalankanAnalisis(items);   // berjalan di latar belakang; tampilan diperbarui setelah data tiba
