@@ -122,7 +122,7 @@ function renderSidebar() {
   });
   h += '<div class="menu"><div class="row dis">' + ikonHTML('landsat') + '<span class="lbl">Landsat</span><span class="pill">segera</span></div></div>';
   const sub = '<div class="gh">Pengelolaan Kata Sandi</div><a class="sub" data-sub="ganti">Ganti Kata Sandi</a>' +
-    (SESI.peran === 'Administrator' ? '<a class="sub" data-sub="kelola">Kelola Pengguna &amp; Reset Sandi</a>' : '') +
+    (SESI.peran === 'Administrator' ? '<a class="sub" data-sub="kelola">Kelola Pengguna &amp; Reset Sandi</a><div class="gh">Integrasi</div><a class="sub" data-sub="sesisim">Sesi Simontana</a>' : '') +
     (KONFIGURASI_APP.PANDUAN_URL ? '<a class="sub" data-sub="buku">Buku Panduan</a>' : '') +
     '<div class="gh">Akun</div><a class="sub" data-sub="keluar">Keluar</a>';
   h += '<div class="menu" id="mn-panduan"><div class="row" id="panduan">' + ikonHTML('info') + '<span class="lbl">Panduan</span><span class="arr">&rarr;</span></div><div class="panel subs">' + sub + '</div></div>';
@@ -218,6 +218,7 @@ function onClickSb(e) {
     const k = sb.dataset.sub;
     if (k === 'ganti') formGanti(false);
     else if (k === 'kelola' && SESI.peran === 'Administrator') formKelola();
+    else if (k === 'sesisim' && SESI.peran === 'Administrator') formSesiSim();
     else if (k === 'keluar') keluar();
     else if (k === 'buku') window.open(KONFIGURASI_APP.PANDUAN_URL, '_blank');
   }
@@ -508,6 +509,21 @@ function formGanti(wajib) {
   };
 }
 
+function formSesiSim() {
+  modal('<h3>Sesi Simontana</h3><p class="mm">API statistik situs asli memerlukan sesi login Simontana. Tempel salinan permintaan dari browser yang sedang login. Data ini rahasia: hanya disimpan di server dan tidak pernah ditampilkan lagi.</p>' +
+    '<ol class="mm"><li>Login di simontana.kehutanan.go.id, buka Peta, Analisis area, lalu unggah satu berkas contoh.</li><li>Tekan F12, tab <b>Network</b>, klik permintaan <b>get-statistik-rekalkulasi</b>.</li><li>Klik kanan, <b>Copy</b>, <b>Copy as cURL</b> (atau Copy request headers), lalu tempel di bawah.</li></ol>' +
+    '<textarea id="ssTeks" rows="5" placeholder="Tempel di sini" autocomplete="off" spellcheck="false"></textarea>' +
+    '<div class="mbtn wrap"><button id="ssSimpan">Simpan</button><button class="sek" id="ssUji">Uji sambungan</button><button class="sek" id="ssHapus">Hapus</button><button class="sek" id="ssTutup">Tutup</button></div>' +
+    '<div id="mErr" class="merr"></div><div id="ssStatus" class="mm"></div>');
+  const tampil = d => { $('#ssStatus').textContent = d.ada ? 'Tersimpan: ' + d.header.concat(d.cookie.length ? ['cookie (' + d.cookie.join(', ') + ')'] : []).join(' \u00b7 ') + (d.diperbarui ? ' \u00b7 diperbarui ' + fmtWaktu(d.diperbarui) : '') : 'Belum ada sesi tersimpan.'; };
+  const panggil = (fn, args, ok) => { pesanM(''); api(fn, args, r => { if (!r || !r.success) return pesanM((r && r.message) || 'Gagal.'); ok(r.data); }); };
+  $('#ssTutup').onclick = tutupModal;
+  panggil('statusSesiSimontana', [SESI.token], tampil);
+  $('#ssSimpan').onclick = () => { const t = $('#ssTeks').value.trim(); if (!t) return pesanM('Tempel salinan permintaan terlebih dahulu.'); panggil('aturSesiSimontana', [SESI.token, t], d => { $('#ssTeks').value = ''; tampil(d); toast('Sesi Simontana disimpan. Coba Uji sambungan.'); }); };
+  $('#ssHapus').onclick = () => panggil('hapusSesiSimontana', [SESI.token], d => { tampil(d); toast('Sesi Simontana dihapus.'); });
+  $('#ssUji').onclick = () => { $('#ssStatus').textContent = 'Menguji\u2026'; panggil('ujiSesiSimontana', [SESI.token], d => { $('#ssStatus').textContent = (d.ok ? 'Berhasil. ' : d.sesiHabis ? 'Gagal: sesi habis atau tidak sah. ' : 'Gagal. ') + 'HTTP ' + d.http + ' \u00b7 ' + d.ringkas; }); };
+}
+
 function formKelola() {
   modal('<h3>Kelola Pengguna</h3><p class="mm">Buat pengguna baru. Kata sandi sekali pakai dibuat otomatis dan wajib diganti saat masuk pertama.</p>' +
     '<input id="kuUser" placeholder="Nama pengguna (huruf kecil/angka, min. 3)" autocomplete="off"><input id="kuNama" placeholder="Nama lengkap" autocomplete="off">' +
@@ -792,10 +808,11 @@ async function simDirect(jalur, params, metode) {   // gagal CORS = TypeError
   const r = await fetch(SIM_API + jalur + (metode === 'GET' ? '?' + q : ''), metode === 'GET' ? {} : { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: q });
   return r.json();
 }
+const sesiHabisJ = j => !!j && j.status === false && /sesi|login/i.test(String(j.message || j.pesan || ''));
 async function simParam(kel) {
-  if (!viaProksi) { try { return await simDirect('param', { kel: kel, lang: 'id' }, 'GET'); } catch (e) { if (e && e.name === 'TypeError') setProksi(); } }
+  if (!viaProksi) { try { const j = await simDirect('param', { kel: kel, lang: 'id' }, 'GET'); if (!sesiHabisJ(j)) return j; setProksi(); } catch (e) { if (e && e.name === 'TypeError') setProksi(); } }
   const r = await apiP('paramSimontana', [SESI.token, kel]);
-  if (!r || !r.success) throw new Error((r && r.message) || 'Parameter Simontana tidak dapat diambil.');
+  if (!r || !r.success) throw Object.assign(new Error((r && r.message) || 'Parameter Simontana tidak dapat diambil.'), { sesi: /^SESI_SIMONTANA/.test((r && r.message) || '') });
   return r.data;
 }
 async function daftarTahun() {
@@ -825,21 +842,27 @@ async function idKelasApi() {
   return ids;
 }
 async function rekalMentah(kota, tahunList, ids) {   // balasan mentah per tahun: dari cache perangkat, langsung ke Simontana, atau lewat proksi GAS
-  const hasil = {}, idStr = ids.join(','), kunci = t => 'sim_rk1_' + kota + '_' + t + '_' + ids.join('.'), perlu = [];
-  tahunList.forEach(t => { const c = lsBaca(kunci(t), 7 * 864e5); if (c) hasil[t] = c; else perlu.push(t); });
+  const hasil = {}, idStr = ids.join(','), kunci = t => 'sim_rk2_' + kota + '_' + t + '_' + ids.join('.'), perlu = [];
+  tahunList.forEach(t => { const c = lsBaca(kunci(t), 7 * 864e5); if (c && c.status !== false) hasil[t] = c; else perlu.push(t); });
   const dapat = {};
   if (perlu.length && !viaProksi) {
     const antre = perlu.slice();
-    const kerja = async () => { while (antre.length) { const t = antre.shift(); dapat[t] = await simDirect('get-statistik-rekalkulasi', { kelas_tutupan_lahan: idStr, tahun: t, kota_id: kota, revisi: 0, lang: 'id' }, 'POST'); } };
+    const kerja = async () => {
+      while (antre.length) {
+        const t = antre.shift(), j = await simDirect('get-statistik-rekalkulasi', { kelas_tutupan_lahan: idStr, tahun: t, kota_id: kota, revisi: 0, lang: 'id' }, 'POST');
+        if (sesiHabisJ(j)) { antre.length = 0; setProksi(); Object.keys(dapat).forEach(k => { delete dapat[k]; }); return; }   // butuh sesi login: pakai proksi GAS
+        dapat[t] = j;
+      }
+    };
     try { await Promise.all([kerja(), kerja(), kerja(), kerja()]); } catch (e) { if (e && e.name === 'TypeError') setProksi(); }
   }
   const sisa = perlu.filter(t => !dapat[t]);
   if (sisa.length) {
     const r = await apiP('statistikSimontana', [SESI.token, kota, sisa, idStr]);
-    if (!r || !r.success) throw new Error((r && r.message) || 'Statistik Simontana tidak dapat diambil.');
+    if (!r || !r.success) throw Object.assign(new Error((r && r.message) || 'Statistik Simontana tidak dapat diambil.'), { sesi: /^SESI_SIMONTANA/.test((r && r.message) || '') });
     Object.assign(dapat, r.data);
   }
-  perlu.forEach(t => { if (dapat[t]) { lsTulis(kunci(t), dapat[t]); hasil[t] = dapat[t]; } });
+  perlu.forEach(t => { if (dapat[t]) { if (dapat[t].status !== false) lsTulis(kunci(t), dapat[t]); hasil[t] = dapat[t]; } });
   return hasil;
 }
 function parseRekal(j) {
@@ -1143,7 +1166,7 @@ async function jalankanAnalisis(items) {
     let data;
     try { data = await dataApi(kab); }
     catch (e1) {
-      try { data = await dataArcGIS(kab); ANA.catatan = 'Statistik dihitung dari layer peta karena API Simontana tidak dapat dijangkau (' + e1.message + ').'; }
+      try { data = await dataArcGIS(kab); ANA.catatan = e1.sesi ? 'Statistik dihitung dari layer peta karena sesi API Simontana belum aktif.' + (SESI.peran === 'Administrator' ? ' Atur di menu Panduan \u2192 Sesi Simontana.' : '') : 'Statistik dihitung dari layer peta karena API Simontana tidak dapat dijangkau (' + e1.message + ').'; }
       catch (e2) { throw new Error('Statistik gagal. API Simontana: ' + e1.message + ' | Layer peta: ' + e2.message); }
     }
     if (id !== ANA.id) return;

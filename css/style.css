@@ -258,3 +258,11 @@ body.sb-off #sidebar{display:none}
 .rw-muat{text-align:center;color:var(--muted)}
 .rw-kode{font-family:monospace;color:var(--forest);text-decoration:underline;white-space:nowrap}
 
+/* tombol Riwayat: aturan ".ahead button" (tombol tutup 24x24) tidak boleh menimpa pil Riwayat */
+.ahead .apil2{width:auto;height:24px;padding:0 10px;border:1px solid #b9c4be;border-radius:999px;background:#fff;color:var(--ink);font:inherit;font-size:.74rem;font-weight:500;line-height:1}
+.ahead .apil2 svg{flex:none;display:block}
+.akr .apil{height:22px;padding:0 10px;font-size:.72rem}
+.lg-card textarea{width:100%;margin-bottom:10px;padding:8px 10px;border:1px solid #b9c4be;border-radius:6px;font:12px monospace;resize:vertical}
+.lg-card ol.mm{margin:0 0 8px 18px;padding:0;line-height:1.6}
+.mbtn.wrap{flex-wrap:wrap}
+
