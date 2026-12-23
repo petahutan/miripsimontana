@@ -214,3 +214,47 @@ body.sb-off #sidebar{display:none}
 .apanel .ut th:first-child,.apanel .ut td:first-child{position:sticky;left:0;background:#fff}
 .apanel .ut td:first-child{white-space:normal;min-width:112px;max-width:150px}
 
+/* ===== Analisis area: Riwayat, koordinat, kode verifikasi, hasil titik, tooltip ===== */
+.ahkn{display:flex;align-items:center;gap:8px}
+.apil2{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px;border:1px solid #b9c4be;border-radius:999px;background:#fff;color:var(--ink);font:inherit;font-size:.74rem;font-weight:500;cursor:pointer}
+.akoor{margin-top:14px}
+.akoor label{display:block;margin-bottom:6px;font-size:.78rem;color:var(--ink)}
+.akrow{display:flex;gap:8px}
+.akrow input{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid #b9c4be;border-radius:6px;font:inherit;font-size:.82rem}
+.akrow input.err{border-color:#c62828}
+.akrow button{height:34px;padding:0 16px;border:0;border-radius:6px;background:var(--forest);color:#fff;font:inherit;font-size:.8rem;font-weight:600;cursor:pointer}
+.akerr{margin-top:8px;padding:9px 11px;border:1px solid #e6b4b4;border-radius:8px;background:#fdeeee;color:#8a1f1f;font-size:.74rem;line-height:1.5}
+.adef{margin:0 0 12px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:.78rem;line-height:1.5}
+.akode{margin:0 0 12px;padding:10px 12px;border:1px solid #b9dcc4;border-radius:10px;background:#ecf6ef}
+.akl{font-size:.7rem;color:var(--muted)}
+.akr{display:flex;align-items:center;gap:10px;margin:4px 0 6px}
+.akr code{font:600 .95rem monospace;letter-spacing:.08em;color:var(--ink)}
+.akode p{margin:0;font-size:.7rem;line-height:1.55;color:var(--ink)}
+.akode a{color:var(--forest);text-decoration:underline}
+.atitik{margin-bottom:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:.78rem}
+.atk{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ano{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#d9480f;color:#fff;font-size:.7rem;font-weight:700}
+.akoor2{font-size:.74rem;color:var(--muted)}
+.atl{margin-bottom:6px;line-height:1.5}
+.atr{display:flex;gap:10px;padding:2px 0;line-height:1.5}
+.atr>span:first-child{flex:none;width:112px;color:var(--muted);font-size:.72rem}
+.atr .sw{display:inline-block;margin-right:4px;vertical-align:-2px}
+.asisa{margin-top:8px;font-size:.72rem;color:var(--muted)}
+.ano-tip{background:#fff;border:1px solid #d9480f;border-radius:4px;color:#d9480f;font-weight:700;font-size:11px;padding:0 5px;box-shadow:none}
+.ano-tip:before{display:none}
+.atip{display:none;position:fixed;z-index:4000;padding:6px 9px;border-radius:6px;background:#26302b;color:#fff;font-size:.72rem;line-height:1.5;pointer-events:none;white-space:nowrap}
+.atip .sw{display:inline-block;margin-right:4px;vertical-align:-2px}
+/* halaman Riwayat */
+.rw{min-height:calc(100vh - 48px - 306px);background:#fff}
+.rw-in{max-width:760px;margin:0 auto;padding:30px 0 40px}
+.rw h1{margin:0 0 10px;font-size:1.7rem;color:var(--forest)}
+.rw-sub{margin:0 0 16px;font-size:.85rem;color:var(--ink)}
+.rw-ver{display:flex;gap:8px;margin-bottom:6px}
+.rw-ver input{flex:1;height:34px;padding:0 10px;border:1px solid #b9c4be;border-radius:6px;font:inherit;font-size:.82rem}
+.rw-ver button{height:34px;padding:0 16px;border:0;border-radius:6px;background:var(--forest);color:#fff;font:inherit;font-size:.8rem;font-weight:600;cursor:pointer}
+.rw-tab{width:100%;margin-top:12px;border-collapse:collapse;font-size:.8rem}
+.rw-tab th{padding:10px 8px;text-align:left;font-weight:700;background:#f7faf8}
+.rw-tab td{padding:10px 8px;border-top:1px solid var(--line)}
+.rw-muat{text-align:center;color:var(--muted)}
+.rw-kode{font-family:monospace;color:var(--forest);text-decoration:underline;white-space:nowrap}
+

@@ -29,7 +29,7 @@
     </a>
     <nav class="nav">
       <a data-nav="beranda" href="#">Beranda</a>
-      <a class="on" href="#">Peta</a>
+      <a class="on" id="navPeta" href="#">Peta</a>
       <a data-nav="statistik" href="#">Statistik</a>
       <a data-nav="pdf" href="#">Unduh PDF</a>
       <div class="dd" id="ddInfo"><a href="#" id="btnInfo">Informasi<i class="caret"></i></a><div class="ddm" id="ddm"></div></div>
@@ -47,7 +47,7 @@
       <div id="chip"></div>
       <button id="collapse" title="Sembunyikan panel">&#8249;</button>
       <button id="btnAnalisis" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16l9 5 9-5"/></svg>Analisis area</button>
-      <div id="panelAnalisis" class="apanel"><div class="ahead"><span>Analisis area</span><button id="aTutup" type="button" aria-label="Tutup">&times;</button></div><div id="aBody"></div></div>
+      <div id="panelAnalisis" class="apanel"><div class="ahead"><span>Analisis area</span><span class="ahkn"><button id="aRiwayat" class="apil2" type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Riwayat</button><button id="aTutup" type="button" aria-label="Tutup">&times;</button></span></div><div id="aBody"></div></div>
       <div class="bm" id="bm"></div>
       <div id="legend"></div>
       <div id="toast"></div>
@@ -58,6 +58,18 @@
       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 3v10.2l3.6-3.6L17 11l-5 5-5-5 1.4-1.4 3.6 3.6V3zM5 18h14v3H5z"/></svg>
     </button>
   </div>
+
+  <section class="rw" id="halRiwayat" style="display:none">
+    <div class="rw-in">
+      <h1>Riwayat analisis</h1>
+      <p class="rw-sub">Semua analisis titik dan poligon yang Anda jalankan di halaman Peta. Hanya Anda yang melihat daftar ini.</p>
+      <div class="rw-ver"><input id="rwKode" type="text" placeholder="Verifikasi kode, mis. ABCD-2345-EFGH" autocomplete="off"><button id="rwCari" type="button">Buka hasil</button></div>
+      <div id="rwErr" class="merr"></div>
+      <table class="rw-tab"><thead><tr><th>Waktu</th><th>Sumber</th><th>Jenis</th><th>Ringkasan</th><th>Kode verifikasi</th></tr></thead><tbody id="rwBody"></tbody></table>
+    </div>
+  </section>
+
+  <div id="atip" class="atip"></div>
 
   <footer class="foot" id="foot">
     <div class="foot-in">
