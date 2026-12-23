@@ -510,7 +510,7 @@ function formGanti(wajib) {
 }
 
 function formSesiSim() {
-  modal('<h3>Sesi Simontana</h3><p class="mm">API statistik situs asli memerlukan sesi login Simontana. Tempel salinan permintaan dari browser yang sedang login. Data ini rahasia: hanya disimpan di server dan tidak pernah ditampilkan lagi.</p>' +
+  modal('<h3>Sesi Simontana</h3><p class="mm">API statistik situs asli memerlukan kunci akses (header api-key) atau sesi login. Tempel salinan permintaan dari browser yang sedang membuka Simontana. Data ini rahasia: hanya disimpan di server dan tidak pernah ditampilkan lagi.</p>' +
     '<ol class="mm"><li>Login di simontana.kehutanan.go.id, buka Peta, Analisis area, lalu unggah satu berkas contoh.</li><li>Tekan F12, tab <b>Network</b>, klik permintaan <b>get-statistik-rekalkulasi</b>.</li><li>Klik kanan, <b>Copy</b>, <b>Copy as cURL</b> (atau Copy request headers), lalu tempel di bawah.</li></ol>' +
     '<textarea id="ssTeks" rows="5" placeholder="Tempel di sini" autocomplete="off" spellcheck="false"></textarea>' +
     '<div class="mbtn wrap"><button id="ssSimpan">Simpan</button><button class="sek" id="ssUji">Uji sambungan</button><button class="sek" id="ssHapus">Hapus</button><button class="sek" id="ssTutup">Tutup</button></div>' +
