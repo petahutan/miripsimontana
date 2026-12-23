@@ -812,7 +812,7 @@ const sesiHabisJ = j => !!j && j.status === false && /sesi|login/i.test(String(j
 async function simParam(kel) {
   if (!viaProksi) { try { const j = await simDirect('param', { kel: kel, lang: 'id' }, 'GET'); if (!sesiHabisJ(j)) return j; setProksi(); } catch (e) { if (e && e.name === 'TypeError') setProksi(); } }
   const r = await apiP('paramSimontana', [SESI.token, kel]);
-  if (!r || !r.success) throw Object.assign(new Error((r && r.message) || 'Parameter Simontana tidak dapat diambil.'), { sesi: /^SESI_SIMONTANA/.test((r && r.message) || ''), izin: /^IZIN_URLFETCH/.test((r && r.message) || '') });
+  if (!r || !r.success) throw Object.assign(new Error((r && r.message) || 'Parameter Simontana tidak dapat diambil.'), { sesi: /^SESI_SIMONTANA/.test((r && r.message) || ''), izin: /^IZIN_URLFETCH/.test((r && r.message) || ''), ditolak: /^SIMONTANA_DITOLAK/.test((r && r.message) || '') });
   return r.data;
 }
 async function daftarTahun() {
@@ -859,7 +859,7 @@ async function rekalMentah(kota, tahunList, ids) {   // balasan mentah per tahun
   const sisa = perlu.filter(t => !dapat[t]);
   if (sisa.length) {
     const r = await apiP('statistikSimontana', [SESI.token, kota, sisa, idStr]);
-    if (!r || !r.success) throw Object.assign(new Error((r && r.message) || 'Statistik Simontana tidak dapat diambil.'), { sesi: /^SESI_SIMONTANA/.test((r && r.message) || ''), izin: /^IZIN_URLFETCH/.test((r && r.message) || '') });
+    if (!r || !r.success) throw Object.assign(new Error((r && r.message) || 'Statistik Simontana tidak dapat diambil.'), { sesi: /^SESI_SIMONTANA/.test((r && r.message) || ''), izin: /^IZIN_URLFETCH/.test((r && r.message) || ''), ditolak: /^SIMONTANA_DITOLAK/.test((r && r.message) || '') });
     Object.assign(dapat, r.data);
   }
   perlu.forEach(t => { if (dapat[t]) { if (dapat[t].status !== false) lsTulis(kunci(t), dapat[t]); hasil[t] = dapat[t]; } });
@@ -1166,7 +1166,7 @@ async function jalankanAnalisis(items) {
     let data;
     try { data = await dataApi(kab); }
     catch (e1) {
-      try { data = await dataArcGIS(kab); ANA.catatan = e1.izin ? (SESI.peran === 'Administrator' ? 'Statistik dihitung dari layer peta karena Apps Script belum diberi izin akses eksternal. Di editor Apps Script jalankan fungsi izinkanAkses, lalu Deploy \u2192 New version.' : 'Statistik dihitung dari layer peta karena API Simontana belum aktif.') : e1.sesi ? 'Statistik dihitung dari layer peta karena sesi API Simontana belum aktif.' + (SESI.peran === 'Administrator' ? ' Atur di menu Panduan \u2192 Sesi Simontana.' : '') : 'Statistik dihitung dari layer peta karena API Simontana tidak dapat dijangkau (' + e1.message + ').'; }
+      try { data = await dataArcGIS(kab); ANA.catatan = e1.ditolak ? 'Statistik dihitung dari layer peta karena server Simontana menolak akses dari Apps Script.' + (SESI.peran === 'Administrator' ? ' Cek Panduan \u2192 Sesi Simontana \u2192 Uji sambungan.' : '') : e1.izin ? (SESI.peran === 'Administrator' ? 'Statistik dihitung dari layer peta karena Apps Script belum diberi izin akses eksternal. Di editor Apps Script jalankan fungsi izinkanAkses, lalu Deploy \u2192 New version.' : 'Statistik dihitung dari layer peta karena API Simontana belum aktif.') : e1.sesi ? 'Statistik dihitung dari layer peta karena sesi API Simontana belum aktif.' + (SESI.peran === 'Administrator' ? ' Atur di menu Panduan \u2192 Sesi Simontana.' : '') : 'Statistik dihitung dari layer peta karena API Simontana tidak dapat dijangkau (' + e1.message + ').'; }
       catch (e2) { throw new Error('Statistik gagal. API Simontana: ' + e1.message + ' | Layer peta: ' + e2.message); }
     }
     if (id !== ANA.id) return;
