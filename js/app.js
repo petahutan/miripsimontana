@@ -425,9 +425,10 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); tundaP
 
 /* ---------- Hak akses per peran (ubah di sini bila perlu) ---------- */
 const HAK_AKSES = {
-  Administrator: { sidebar: true,  nav: false, info: true,  analisis: true  },   // sidebar, Informasi, Analisis area; link bar atas dinonaktifkan (hanya menu Peta yang dipakai)
-  Operator:      { sidebar: true,  nav: false, info: true,  analisis: true  },   // sidebar kiri, menu Peta & Informasi (+6 fitur)
-  Review:        { sidebar: true,  nav: false, info: false, analisis: false }    // sidebar kiri + melihat peta
+  // nav = link bar atas (Beranda, Statistik, Unduh PDF) menyala agar mirip situs resmi; tujuan yang kosong tidak melakukan apa-apa
+  Administrator: { sidebar: true,  nav: true,  info: true,  analisis: true  },   // semuanya
+  Operator:      { sidebar: true,  nav: true,  info: true,  analisis: true  },   // sidebar kiri, menu Peta & Informasi (+6 fitur) dan Analisis area
+  Review:        { sidebar: true,  nav: true,  info: false, analisis: false }    // sidebar kiri + melihat peta
 };
 let SESI = { token: '', nama: '', peran: '' };
 const hak = () => HAK_AKSES[SESI.peran] || {};
