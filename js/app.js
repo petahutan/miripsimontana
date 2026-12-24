@@ -425,7 +425,7 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); tundaP
 
 /* ---------- Hak akses per peran (ubah di sini bila perlu) ---------- */
 const HAK_AKSES = {
-  Administrator: { sidebar: true,  nav: true,  info: true,  analisis: true  },   // semuanya
+  Administrator: { sidebar: true,  nav: false, info: true,  analisis: true  },   // sidebar, Informasi, Analisis area; link bar atas dinonaktifkan (hanya menu Peta yang dipakai)
   Operator:      { sidebar: true,  nav: false, info: true,  analisis: true  },   // sidebar kiri, menu Peta & Informasi (+6 fitur)
   Review:        { sidebar: true,  nav: false, info: false, analisis: false }    // sidebar kiri + melihat peta
 };
@@ -437,6 +437,36 @@ function terapkanHak() {
   const h = hak(), b = document.body.classList;
   b.toggle('k-sidebar', !h.sidebar); b.toggle('k-nav', !h.nav); b.toggle('k-info', !h.info); b.toggle('k-analisis', !h.analisis);
 }
+
+/* ---------- Filter provinsi (Penutupan Lahan) ----------
+   Ditambahkan ke layerDefs tiap kelas: UPPER(prov_nama) IN (...). Nama dicocokkan tanpa membedakan huruf besar-kecil.
+   Bila ada provinsi yang hasilnya kosong padahal datanya ada, cek nama persis di data lewat:
+   https://simontana.kehutanan.go.id/arcgis/rest/services/simontana/pl_2002/MapServer/0/query?where=tahun%3D2025&outFields=prov_nama&returnDistinctValues=true&returnGeometry=false&f=pjson
+   lalu tambahkan varian namanya di PROV_ALIAS. */
+const PROV_ALIAS = {
+  'Aceh': ['Aceh', 'Nanggroe Aceh Darussalam'],
+  'DKI Jakarta': ['DKI Jakarta', 'Daerah Khusus Ibukota Jakarta', 'Daerah Khusus Ibu Kota Jakarta'],
+  'DI Yogyakarta': ['DI Yogyakarta', 'Daerah Istimewa Yogyakarta', 'D.I. Yogyakarta', 'DIY'],
+  'Kepulauan Bangka Belitung': ['Kepulauan Bangka Belitung', 'Bangka Belitung', 'Kep. Bangka Belitung'],
+  'Kepulauan Riau': ['Kepulauan Riau', 'Kep. Riau'],
+  'Nusa Tenggara Barat': ['Nusa Tenggara Barat', 'NTB'],
+  'Nusa Tenggara Timur': ['Nusa Tenggara Timur', 'NTT']
+};
+const provSql = p => {
+  if (!p || p === 'Semua Provinsi') return '';
+  return ' and UPPER(prov_nama) in (' + (PROV_ALIAS[p] || [p]).map(x => "'" + x.toUpperCase().replace(/'/g, "''") + "'").join(', ') + ')';
+};
+KONFIGURASI_LAYER.forEach(m => {
+  if (m.id !== 'penutupan') return;
+  m.kelas.forEach(k => {
+    const asli = k.params; if (typeof asli !== 'function') return;
+    k.params = s => {
+      const r = asli(s), pv = provSql(s.provinsi);
+      if (pv && r && r.layerDefs) { const d = JSON.parse(r.layerDefs); Object.keys(d).forEach(i => { d[i] += pv; }); r.layerDefs = JSON.stringify(d); }
+      return r;
+    };
+  });
+});
 
 function initHeader() {
   if (KONFIGURASI_APP.LOGO_URL) ['#logo', '#logo2'].forEach(q => $(q).innerHTML = '<img src="' + esc(KONFIGURASI_APP.LOGO_URL) + '" alt="Simontana">');
