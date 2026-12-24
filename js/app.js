@@ -468,6 +468,14 @@ KONFIGURASI_LAYER.forEach(m => {
   });
 });
 
+/* ---------- Devegetasi dan Status Validasi: tahun 2019-2025 ----------
+   Kolom year pada kedua layanan bertipe TEKS, sehingga nilainya harus diberi tanda petik: year = '2024'. */
+KONFIGURASI_LAYER.forEach(m => {
+  if (m.id !== 'devegetasi') return;
+  m.tahun = [2025, 2024, 2023, 2022, 2021, 2020, 2019];
+  (m.item || []).forEach(i => { i.params = s => ({ layers: 'show:0', layerDefs: JSON.stringify({ 0: "year = '" + s.tahun + "'" }) }); });
+});
+
 function initHeader() {
   if (KONFIGURASI_APP.LOGO_URL) ['#logo', '#logo2'].forEach(q => $(q).innerHTML = '<img src="' + esc(KONFIGURASI_APP.LOGO_URL) + '" alt="Simontana">');
   document.querySelectorAll('[data-nav]').forEach(a => a.addEventListener('click', e => {
