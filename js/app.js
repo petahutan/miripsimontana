@@ -1295,7 +1295,10 @@ function bukaKode(kode) {
     const d = r.data, h = d.hasil || {}, br = (a, b) => '<tr><td>' + a + '</td><td>' + esc(b) + '</td></tr>';
     let isi = '<h3>Hasil verifikasi</h3><div class="ubox"><table class="ut">' + br('Kode', d.kode) + br('Pengguna', d.pengguna) + br('Waktu', fmtWaktu(d.waktu)) + br('Jenis', d.jenis) + br('Sumber', d.sumber) + br('Ringkasan', d.ringkasan) + '</table></div>';
     if (h.kab && h.kab.length) isi += '<h4>Kabupaten/kota yang beririsan</h4><div class="ubox"><table class="ut"><tr><th>Kabupaten/Kota</th><th>Provinsi</th><th>Kode</th></tr>' + h.kab.map(k => '<tr><td>' + esc(k.nama) + '</td><td>' + esc(k.provinsi) + '</td><td>' + esc(k.kode) + '</td></tr>').join('') + '</table></div>';
-    if (h.titik && h.titik.length) isi += '<h4>Hasil titik</h4><div class="ubox"><table class="ut"><tr><th>#</th><th>Koordinat</th><th>Lokasi</th><th>Penutupan lahan</th></tr>' + h.titik.map((t, i) => '<tr><td>' + (i + 1) + '</td><td>' + Number(t.lat).toFixed(5) + ', ' + Number(t.lng).toFixed(5) + '</td><td>' + esc(t.kab ? t.kab.nama + ', ' + t.kab.provinsi : '-') + '</td><td>' + esc(t.kelas || '-') + '</td></tr>').join('') + '</table></div>';
+    if (h.titik && h.titik.length) isi += '<h4>Hasil titik</h4>' + h.titik.map((t, i) => '<div class="atitik"><div class="atk"><span class="ano">' + (i + 1) + '</span><span class="akoor2">' + Number(t.lat).toFixed(5) + ', ' + Number(t.lng).toFixed(5) + '</span></div>' +
+      '<div class="atl"><b>' + esc(t.kab ? t.kab.nama + ', ' + t.kab.provinsi : 'Di luar batas kabupaten/kota') + '</b></div>' +
+      '<div class="atr"><span>Penutupan lahan' + (h.tahun ? ' ' + esc(h.tahun) : '') + '</span><span>' + esc(t.kelas || '-') + '</span></div>' +
+      '<div class="atr"><span>' + esc(h.defor || 'Deforestasi') + '</span><span>' + (t.defor === null ? 'Tidak dapat diperiksa.' : t.defor ? 'Berada di area deforestasi.' : 'Tidak berada di area deforestasi.') + '</span></div></div>').join('');
     modal(isi + '<div class="mbtn" style="margin-top:12px"><button id="vTutup" class="sek" type="button">Tutup</button></div>');
     $('#vTutup').onclick = tutupModal;
   });
