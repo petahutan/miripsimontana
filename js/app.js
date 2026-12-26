@@ -489,6 +489,7 @@ function initHeader() {
   $('#lang').addEventListener('click', e => {
     const b = e.target.closest('b'); if (!b) return;
     document.querySelectorAll('#lang b').forEach(x => x.classList.remove('on')); b.classList.add('on'); document.documentElement.lang = b.dataset.l;
+    if (window.I18N) window.I18N.set(b.dataset.l);   // terjemahkan seluruh tampilan (js/i18n.js)
   });
   $('#pasang').addEventListener('click', () => {
     if (tundaPasang) { tundaPasang.prompt(); tundaPasang = null; }
