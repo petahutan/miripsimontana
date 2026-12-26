@@ -9,7 +9,7 @@
   const KAMUS = {
     /* bar atas dan umum */
     'Beranda': 'Home', 'Peta': 'Map', 'Statistik': 'Statistics', 'Unduh PDF': 'Download PDF', 'Informasi': 'Information',
-    'Masuk': 'Sign in', 'Keluar': 'Sign out', 'Tutup': 'Close', 'Simpan': 'Save', 'Batal': 'Cancel', 'Hapus': 'Remove', 'Salin': 'Copy',
+    'segera': 'soon', 'Masuk': 'Sign in', 'Keluar': 'Sign out', 'Tutup': 'Close', 'Simpan': 'Save', 'Batal': 'Cancel', 'Hapus': 'Remove', 'Salin': 'Copy',
     'Memuat…': 'Loading…', 'Memproses…': 'Processing…', 'Yakin?': 'Sure?', 'Gagal.': 'Failed.',
     'Sembunyikan panel': 'Hide panel', 'Pasang aplikasi': 'Install app', 'Perbesar': 'Zoom in', 'Perkecil': 'Zoom out',
     'SIMONTANA - Peta': 'SIMONTANA - Map',

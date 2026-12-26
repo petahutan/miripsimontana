@@ -58,8 +58,13 @@ const ArcGISExport = L.GridLayer.extend({
       size: '256,256', dpi: 96, format: 'png32', transparent: true, f: 'image'
     }, this._paramsFn() || {});
     const img = document.createElement('img');
-    img.alt = ''; img.onload = () => done(null, img); img.onerror = () => done(null, img);
-    img.src = this._url + '?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
+    const src = this._url + '?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
+    img.alt = ''; img.onload = () => done(null, img);
+    img.onerror = () => {   // server peta kadang gagal sesaat: coba sekali lagi, lalu sembunyikan ikon gambar rusak
+      if (!img._ulang) { img._ulang = 1; setTimeout(() => { img.src = src + '&_r=1'; }, 1200); return; }
+      img.style.visibility = 'hidden'; done(null, img);
+    };
+    img.src = src;
     return img;
   }
 });
