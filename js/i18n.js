@@ -129,6 +129,7 @@
     [/^Kabupaten\/kota yang beririsan \((\d+)\)$/, m => 'Intersecting districts/cities (' + m[1] + ')'],
     [/^Kode verifikasi hasil (poligon|titik)$/, m => 'Verification code for the ' + (m[1] === 'poligon' ? 'polygon' : 'point') + ' result'],
     [/^Penutupan lahan (\d{4})$/, m => 'Land cover ' + m[1]],
+    [/^(Penutupan Lahan|Devegetasi|Status Validasi) (\d{4})$/, m => KAMUS[m[1]] + ' ' + m[2]],   // judul legenda dan label layer bertahun
     [/^Deforestasi (\d{4}-\d{4}): tidak ada area deforestasi yang beririsan dengan poligon Anda\.$/, m => 'Deforestation ' + m[1] + ': no deforestation areas intersect your polygon.'],
     [/^Deforestasi (\d{4}-\d{4}): (\d+) area deforestasi beririsan dengan poligon Anda\.$/, m => 'Deforestation ' + m[1] + ': ' + m[2] + ' deforestation ' + jam(m[2], 'area intersects', 'areas intersect') + ' your polygon.'],
     [/^Deforestasi (\d{4}-\d{4}): data tidak dapat diperiksa saat ini\.$/, m => 'Deforestation ' + m[1] + ': data cannot be checked right now.'],
